@@ -20,3 +20,37 @@ my_format = "my_package.cta_format"
 CTA imports your module the first time it looks something up.
 
 The interfaces are documented in [`src/cta/plugins.py`](../src/cta/plugins.py). [`src/cta/table_schemas.py`](../src/cta/table_schemas.py) has the tables that several formats share.
+
+## Logging
+
+Log what your plugin decides with `cta.log`, so that a user can see why a result looks the way it does:
+
+```python
+from cta import log
+
+_log = log.get_logger(__name__)
+
+def read_events(path):
+    with _log.span("my_format.read", "reading %s", path.name) as span:
+        rows, skipped = parse(path)
+        span.set(rows=len(rows), skipped=skipped)
+    if not rows:
+        _log.warning("my_format.empty", "%s has no events", path.name)
+    return rows
+```
+
+The first argument is the name of the event. Keep it the same when you reword the message, because tests and scripts match on it. `debug`, `info` and `warning` log one record, and a span also logs how long its block took.
+
+- Log once per file or table, with counts. A call for every event slows a trace down.
+- Pass names from a trace as arguments or fields, never inside the message text.
+- Don't log command lines, environment variables or host names. People attach logs to public issues.
+- In a thread pool, submit jobs with `contextvars.copy_context().run` to keep the fields of `log.fields`.
+
+A plugin module `my_package.my_format` logs as `cta.ext.my_package.my_format`. To see its records, for example in a notebook:
+
+```python
+with log.configure("info,ext.my_package=debug", file="run.jsonl"):
+    cta.analyze("trace.my")
+```
+
+This prints them on stderr and appends all of them to `run.jsonl`, one JSON object per line. The file can contain paths and names from your traces. An application that sets up `logging` itself gets the records from the `cta` logger without a session.
