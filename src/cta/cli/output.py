@@ -9,6 +9,8 @@ from rich import console as rich_console
 from rich import markup as rich_markup
 import typer
 
+from cta import log
+
 if TYPE_CHECKING:
     from cta import models
 
@@ -46,14 +48,16 @@ def print_error(message: object) -> None:
 
 
 def print_warning(message: object) -> None:
-    """Prints a warning on stderr, as ``print_error`` prints an error.
+    """Prints a warning on one line of stderr and records it in the log.
 
     Args:
-        message: The warning text.
+        message: The warning text, printed as given like that of an error.
     """
     err_console.print(
-        f"[yellow]warning:[/yellow] {rich_markup.escape(str(message))}"
+        f"[yellow]warning:[/yellow] {rich_markup.escape(str(message))}",
+        soft_wrap=True,
     )
+    log.record_warning(message)
 
 
 FORMAT_HELP = (

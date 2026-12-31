@@ -11,6 +11,7 @@ import warnings
 
 import orjson
 
+from cta import log
 from cta import plugins
 from cta.profiling import base
 
@@ -214,7 +215,7 @@ class TensorRTProfiler:
                 warnings.warn(
                     f"trtexec did not write {flag}={ext_path}. The file there "
                     "is older than this run, so it was ignored.",
-                    RuntimeWarning,
+                    log.CtaWarning,
                     stacklevel=2,
                 )
             elif stamp is not None and ext_path not in candidates:
@@ -256,7 +257,7 @@ class TensorRTProfiler:
                 "trtexec exported no timings, so this bundle has no steps or "
                 "kernels. With a layer profile, TensorRT 10 and older write "
                 "--exportTimes only if --separateProfileRun is passed too.",
-                RuntimeWarning,
+                log.CtaWarning,
                 stacklevel=2,
             )
         return merged

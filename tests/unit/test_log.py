@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Iterator
 from concurrent import futures
 import contextvars
@@ -14,10 +15,12 @@ import subprocess
 import sys
 import threading
 from typing import Any
+import warnings
 
 import numpy as np
 import pytest
 
+import cta
 from cta import log
 
 _logger = log.get_logger("cta.ingest.cache")
@@ -481,6 +484,78 @@ def test_unusable_home_directory_changes_nothing(
         "/data/relative/run",
         "relative",
     )
+
+
+class _UnprintableWarning(log.CtaWarning):
+    def __str__(self) -> str:
+        raise RuntimeError("no text")
+
+
+def test_only_warnings_of_cta_lose_their_source_line() -> None:
+    original = warnings.formatwarning
+    numpy_warning = ("divide by zero", RuntimeWarning, "/x/cta/dag.py", 3)
+    with pytest.raises(KeyError), log.warnings_as_lines():
+        assert warnings.formatwarning(*numpy_warning) == original(
+            *numpy_warning
+        )
+        for message, line in (
+            ("a.sqlite: 50% bad", "warning: a.sqlite: 50% bad\n"),
+            ("two\nlines \x1b[31m", "warning: two\\nlines \\x1b[31m\n"),
+            (_UnprintableWarning(), "warning: <_UnprintableWarning>\n"),
+        ):
+            assert (
+                warnings.formatwarning(message, log.CtaWarning, "/x/y.py", 3)
+                == line
+            )
+        raise KeyError("x")
+    assert warnings.formatwarning is original
+
+
+def test_every_warning_of_cta_has_its_own_class() -> None:
+    package = pathlib.Path(cta.__file__).parent
+    classes = [
+        ast.unparse(call.args[1])
+        for path in package.rglob("*.py")
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func) == "warnings.warn"
+    ]
+    assert classes
+    assert set(classes) == {"log.CtaWarning"}
+
+
+def test_shown_warnings_are_logged_only_in_the_file(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "run.jsonl"
+    with log.configure("debug", file=path), log.warnings_as_lines():
+        warnings.formatwarning("50% bad", log.CtaWarning, "/x/cache.py", 3)
+        warnings.formatwarning("old", FutureWarning, "/x/numpy.py", 4)
+        log.record_warning("an option")
+    records = _records(path)
+    assert {r["event"] for r in records} == {"warning.shown"}
+    assert {r["level"] for r in records} == {"warning"}
+    assert [(r["msg"], r["data"]) for r in records] == [
+        ("50% bad", {"category": "CtaWarning", "origin": "cache.py:3"}),
+        ("old", {"category": "FutureWarning", "origin": "numpy.py:4"}),
+        ("an option", {}),
+    ]
+    assert capsys.readouterr().err == ""
+
+
+def test_text_of_a_warning_can_be_kept_out_of_the_log(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = tmp_path / "run.jsonl"
+    with (
+        log.configure("off", file=path),
+        log.warnings_as_lines(log_text=False),
+    ):
+        line = warnings.formatwarning("--x=1", log.CtaWarning, "/x/y.py", 3)
+    assert line == "warning: --x=1\n"
+    (record,) = _records(path)
+    assert record["msg"] == "CtaWarning"
+    assert record["data"]["origin"] == "y.py:3"
 
 
 def test_log_file_is_private_and_appended_to(tmp_path: pathlib.Path) -> None:

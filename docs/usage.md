@@ -124,7 +124,13 @@ These options work with every command, before or after its name. The output on s
 jq -r 'select(.event == "run.end") | .msg' run.jsonl
 ```
 
-The file can contain paths, file names and kernel names from your traces, so read it before you attach it to an issue. The arguments of a program that `cta profile` runs are not logged.
+CTA prints a warning, for example about a trace without step markers, as one line on stderr, also without these options. The log file gets it too:
+
+```bash
+jq -r 'select(.level == "warning") | .msg' run.jsonl
+```
+
+The file can contain paths, file names and kernel names from your traces, so read it before you attach it to an issue. The arguments of a program that `cta profile` runs are not logged. An error or warning can contain them, so for that command the log only has its type.
 
 To log every run, set `CTA_LOG` to a level such as `info` or `info,ingest=debug`. `-v` and `--log-level` replace it.
 

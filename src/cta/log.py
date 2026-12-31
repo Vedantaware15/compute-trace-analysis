@@ -28,6 +28,7 @@ import threading
 import time
 import types
 from typing import Any, Final
+import warnings
 
 import orjson
 
@@ -36,6 +37,7 @@ SCHEMA_VERSION: Final = 1
 
 _ROOT: Final = "cta"
 _EXTENSIONS: Final = "cta.ext"
+_WARNINGS: Final = "cta.warnings"
 _LEVELS: Final = {
     "debug": logging.DEBUG,
     "info": logging.INFO,
@@ -65,6 +67,14 @@ _session_lock = threading.RLock()
 _session: Session | None = None
 
 logging.getLogger(_ROOT).addHandler(logging.NullHandler())
+
+
+class CtaWarning(RuntimeWarning):
+    """A warning from CTA itself, about a trace or an option.
+
+    NumPy's warnings are RuntimeWarnings too, and Python attributes them to
+    the file of CTA that called NumPy. This class tells them apart.
+    """
 
 
 class EventLogger:
@@ -355,6 +365,55 @@ def fields(**values: object) -> Iterator[None]:
         _fields.set(outer)
 
 
+@contextlib.contextmanager
+def warnings_as_lines(*, log_text: bool = True) -> Iterator[None]:
+    """Prints a :class:`CtaWarning` as one line and logs every warning.
+
+    Python normally adds the source line that warned, which says nothing
+    about the trace. Warnings from other packages keep that form. It is still
+    Python that decides which warnings are printed. This changes
+    :mod:`warnings` for the whole process, so it is meant for a command line.
+
+    Args:
+        log_text: Whether the log gets the text of a warning, or only its
+            class and where it was raised.
+
+    Yields:
+        Nothing.
+    """
+    outer = warnings.formatwarning
+
+    def format_and_log(
+        message: Warning | str,
+        category: type[Warning],
+        filename: str,
+        lineno: int,
+        line: str | None = None,
+    ) -> str:
+        text = str(_clean(message))
+        record_warning(
+            text if log_text else category.__name__,
+            category=category.__name__,
+            origin=f"{os.path.basename(filename)}:{lineno}",
+        )
+        if not issubclass(category, CtaWarning):
+            return outer(message, category, filename, lineno, line)
+        return f"warning: {_one_line(text)}\n"
+
+    warnings.formatwarning = format_and_log
+    try:
+        yield
+    finally:
+        warnings.formatwarning = outer
+
+
+def record_warning(message: object, **fields: object) -> None:
+    """Logs a warning that is already on stderr, so only the file gets it."""
+    get_logger(_WARNINGS)._emit(
+        logging.WARNING, "warning.shown", "%s", (message,), fields
+    )
+
+
 def parse_levels(spec: str) -> dict[str, int]:
     """Parses a level, or levels per module.
 
@@ -418,6 +477,7 @@ def configure(
     console = _ConsoleHandler()
     console.setFormatter(_TextFormatter())
     console.addFilter(_LevelFilter(level_by_name))
+    console.addFilter(lambda record: record.name != _WARNINGS)
     handlers: tuple[_SafeHandler, ...] = (console,)
     level = min(level_by_name.values())
     path = None
@@ -545,10 +605,7 @@ class _TextFormatter(logging.Formatter):
         if record.exc_info and record.exc_info[1] is not None:
             exc = record.exc_info[1]
             parts.append(f"({type(exc).__name__}: {_clean(exc)})")
-        return _UNSAFE_RE.sub(
-            lambda match: match[0].encode("unicode_escape").decode(),
-            " ".join(parts),
-        )
+        return _one_line(" ".join(parts))
 
 
 class _JsonFormatter(logging.Formatter):
@@ -616,6 +673,12 @@ def _placeholder(
             "args": (type(exc).__name__,),
             "cta_event": "log.unformatted",
         }
+    )
+
+
+def _one_line(text: str) -> str:
+    return _UNSAFE_RE.sub(
+        lambda match: match[0].encode("unicode_escape").decode(), text
     )
 
 

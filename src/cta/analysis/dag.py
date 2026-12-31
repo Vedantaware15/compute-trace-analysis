@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 import polars as pl
 
+from cta import log
 from cta.analysis import _dag
 
 # Nominal 400GbE (50 GB/s) LogGP parameters, used ONLY when comm ops have no
@@ -157,7 +158,7 @@ def _warn_bad_durations(count: int, num_nodes: int) -> None:
         warnings.warn(
             f"{count} of {num_nodes} nodes have a null, negative or "
             "non-finite duration_ns; critical-path results are approximate.",
-            RuntimeWarning,
+            log.CtaWarning,
             stacklevel=3,
         )
 
@@ -220,7 +221,7 @@ def solve_distributed_dag(nodes: pl.DataFrame, edges: pl.DataFrame) -> DagStats:
             f"Execution graph has a cycle ({solved['unordered']} of "
             f"{num_nodes} nodes unordered); "
             "critical-path results are approximate.",
-            RuntimeWarning,
+            log.CtaWarning,
             stacklevel=2,
         )
     return DagStats(

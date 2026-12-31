@@ -24,6 +24,7 @@ import warnings
 import orjson
 import polars as pl
 
+from cta import log
 from cta import models
 from cta import plugins
 
@@ -143,10 +144,33 @@ def active_session() -> TableSession | None:
 _INGEST_WARNINGS: contextvars.ContextVar[list[str] | None] = (
     contextvars.ContextVar("cta_ingest_warnings", default=None)
 )
+_WARNING_LABEL: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "cta_warning_label", default=""
+)
+
+
+@contextlib.contextmanager
+def label_warnings(label: str) -> Iterator[None]:
+    """Puts a label in front of the warnings about a trace.
+
+    Python prints a text only once. Without a label, two traces with the same
+    file name would share one warning.
+
+    Args:
+        label: The label, or an empty string for none.
+
+    Yields:
+        Nothing.
+    """
+    token = _WARNING_LABEL.set(label)
+    try:
+        yield
+    finally:
+        _WARNING_LABEL.reset(token)
 
 
 def warn(message: str) -> None:
-    """Issues a RuntimeWarning about a trace.
+    """Issues a ``cta.log.CtaWarning`` about a trace.
 
     Adapters use this instead of ``warnings.warn``. The warning is saved with
     the tables and repeated whenever they are read from the cache.
@@ -157,7 +181,9 @@ def warn(message: str) -> None:
     recorded = _INGEST_WARNINGS.get()
     if recorded is not None:
         recorded.append(message)
-    warnings.warn(message, RuntimeWarning, stacklevel=1)
+    label = _WARNING_LABEL.get()
+    text = f"{label}: {message}" if label else message
+    warnings.warn(text, log.CtaWarning, stacklevel=1)
 
 
 def compute_artifact_digest(

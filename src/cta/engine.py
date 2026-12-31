@@ -6,6 +6,7 @@ entry points in ``cta.api`` build those from paths.
 
 from __future__ import annotations
 
+import collections
 from collections.abc import Iterable, Sequence
 from concurrent import futures
 import contextvars
@@ -19,6 +20,35 @@ from cta import gating
 from cta import models
 from cta import plugins
 from cta.ingest import cache
+
+
+def _warning_labels(
+    groups: Sequence[models.TrialGroup],
+) -> dict[tuple[str, int], str]:
+    """Names the trials that share a file name with another trial.
+
+    Returns:
+        The label for warnings about a trial, by group id and trial index.
+    """
+    names_by_trial = {
+        (group.group_id, index): {
+            path.name
+            for artifact in trial.artifacts.values()
+            for path in artifact.paths
+        }
+        for group in groups
+        for index, trial in enumerate(group.trials)
+    }
+    uses = collections.Counter(
+        name for names in names_by_trial.values() for name in names
+    )
+    return {
+        (group.group_id, index): group.label
+        + (f" #{index}" if len(group.trials) > 1 else "")
+        for group in groups
+        for index in range(len(group.trials))
+        if any(uses[name] > 1 for name in names_by_trial[group.group_id, index])
+    }
 
 
 def ingest_group_tables(
@@ -44,6 +74,17 @@ def ingest_group_tables(
         for gid, tidx, fmt, artifact in jobs
     ]
 
+    labels = _warning_labels(groups)
+
+    def ingest(
+        gid: str,
+        tidx: int,
+        artifact: models.TraceArtifact,
+        adapter: plugins.TraceAdapter,
+    ) -> dict[str, pathlib.Path]:
+        with cache.label_warnings(labels.get((gid, tidx), "")):
+            return store.get_or_ingest(artifact, adapter)
+
     results_by_job: list[dict[str, pathlib.Path]]
     workers = min(len(resolved_jobs), max(1, os.cpu_count() or 1))
     if workers > 1:
@@ -51,17 +92,19 @@ def ingest_group_tables(
             futs = [
                 pool.submit(
                     contextvars.copy_context().run,
-                    store.get_or_ingest,
+                    ingest,
+                    gid,
+                    tidx,
                     artifact,
                     adapter,
                 )
-                for _, _, _, artifact, adapter in resolved_jobs
+                for gid, tidx, _, artifact, adapter in resolved_jobs
             ]
             results_by_job = [fut.result() for fut in futs]
     else:
         results_by_job = [
-            store.get_or_ingest(artifact, adapter)
-            for _, _, _, artifact, adapter in resolved_jobs
+            ingest(gid, tidx, artifact, adapter)
+            for gid, tidx, _, artifact, adapter in resolved_jobs
         ]
 
     tables_by_group: dict[str, list[dict[str, pathlib.Path]]] = {

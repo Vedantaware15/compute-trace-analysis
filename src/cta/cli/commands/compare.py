@@ -204,9 +204,8 @@ def compare_command(
     try:
         if manifest is not None:
             if traces:
-                output.err_console.print(
-                    "[yellow]warning: positional traces are ignored when "
-                    "--manifest is given.[/yellow]"
+                output.print_warning(
+                    "Positional traces are ignored when --manifest is given."
                 )
             groups, config = ingest_manifest.load_manifest(
                 manifest, cost_options=cost_options

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import contextlib
 from importlib import metadata
 import json
 import logging
 import os
 import pathlib
 import re
+import sqlite3
 import subprocess
 import sys
 from typing import Any
+import warnings
 
 import pytest
 import typer
@@ -19,16 +22,19 @@ from typer import testing
 
 from cta.cli import app as cli_app
 from tests._fixtures import kineto
+from tests._fixtures import nsys
 
 _runner = testing.CliRunner()
 
 
 @pytest.fixture(autouse=True)
 def _unchanged_cta_logger() -> Iterator[None]:
-    """Fails a test whose command leaves the ``cta`` logger changed."""
+    """Fails a test whose command leaves logging or warnings changed."""
     root = logging.getLogger("cta")
     before = (root.level, root.propagate, list(root.handlers))
+    format_warning = warnings.formatwarning
     yield
+    assert warnings.formatwarning is format_warning
     assert (root.level, root.propagate, root.handlers) == before
 
 
@@ -379,6 +385,33 @@ def test_arguments_of_a_profiled_program_are_not_logged(
     assert not any("canary" in line for line in logged)
 
 
+def test_warning_text_of_a_profiling_run_is_not_logged(
+    tmp_path: pathlib.Path,
+) -> None:
+    code = (
+        "import warnings\n"
+        "from cta import log\n"
+        "from cta.cli import app\n"
+        "from cta.profiling import runner\n"
+        "def profile_command(*args, **kwargs):\n"
+        "    warnings.warn('--exportTimes=canary', log.CtaWarning)\n"
+        "    raise ValueError('no output')\n"
+        "runner.profile_command = profile_command\n"
+        "app.main()\n"
+    )
+    path = tmp_path / "run.jsonl"
+    result = subprocess.run(
+        [sys.executable, "-c", code, "profile", "tensorrt"]
+        + ["--log-file", str(path), "--", "trtexec"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert "warning: --exportTimes=canary\n" in result.stderr
+    assert _events(path).count("warning.shown") == 1
+    assert "canary" not in path.read_text()
+
+
 def test_profiled_program_keeps_its_own_flags(tmp_path: pathlib.Path) -> None:
     script = tmp_path / "train.py"
     script.write_text("import sys; print(sys.argv[1:], file=sys.stderr)")
@@ -407,3 +440,105 @@ def test_log_file_inside_the_profile_folder_is_refused(
     assert result.exit_code == 2
     assert "inside --out-dir" in _unwrapped(result.stderr)
     assert not list(out_dir.rglob("*.jsonl"))
+
+
+def _write_trace_without_steps(path: pathlib.Path, **options: Any) -> str:
+    path.parent.mkdir(exist_ok=True)
+    nsys.write_sqlite(path, **options)
+    with contextlib.closing(sqlite3.connect(path)) as connection:
+        connection.execute("DELETE FROM NVTX_EVENTS")
+        connection.commit()
+    return str(path)
+
+
+@pytest.mark.parametrize("is_copy", [True, False])
+def test_traces_with_the_same_file_name_each_show_their_warning(
+    is_copy: bool, tmp_path: pathlib.Path
+) -> None:
+    paths = [tmp_path / "a" / "t.sqlite", tmp_path / "b" / "t.sqlite"]
+    _write_trace_without_steps(paths[0], gemm_us=800)
+    _write_trace_without_steps(paths[1], gemm_us=800 if is_copy else 900)
+    assert (paths[0].read_bytes() == paths[1].read_bytes()) == is_copy
+    log_file = tmp_path / "run.jsonl"
+    command = ["compare", *map(str, paths)]
+    command += ["--cache-dir", str(tmp_path / "cache")]
+    for _ in ("ingested", "from the cache"):
+        result = _run(*command, "--log-file", str(log_file))
+        assert result.returncode == 0
+        lines = sorted(result.stderr.splitlines())
+        assert [line.split(" (e.g.")[0] for line in lines] == [
+            "warning: t_0: t.sqlite: no NVTX step markers",
+            "warning: t_1: t.sqlite: no NVTX step markers",
+        ]
+    assert _events(log_file).count("warning.shown") == 4
+
+
+def test_verbose_does_not_print_a_warning_twice(
+    tmp_path: pathlib.Path,
+) -> None:
+    trace = _write_trace_without_steps(tmp_path / "t.sqlite")
+    result = _run(
+        "analyze", trace, "-vv", "--cache-dir", str(tmp_path / "cache")
+    )
+    assert result.stderr.count("no NVTX step markers") == 1
+    assert result.stderr.count("\n") == 3
+
+
+@pytest.mark.parametrize(("action", "exit_code"), [("ignore", 0), ("error", 1)])
+def test_python_still_decides_about_warnings(
+    action: str, exit_code: int, tmp_path: pathlib.Path
+) -> None:
+    trace = _write_trace_without_steps(tmp_path / "t.sqlite")
+    result = _run(
+        "analyze",
+        trace,
+        "--cache-dir",
+        str(tmp_path / "cache"),
+        env={"PYTHONWARNINGS": f"{action}::RuntimeWarning"},
+    )
+    assert result.returncode == exit_code
+    assert "warning: " not in result.stderr
+    assert ("CtaWarning" in result.stderr) == (action == "error")
+
+
+def test_numpy_warning_keeps_its_source_line(tmp_path: pathlib.Path) -> None:
+    code = (
+        "import numpy as np\n"
+        "from cta.cli import app\n"
+        "from cta.ingest import cache\n"
+        "def status(self):\n"
+        "    np.array([1.0]) / np.array([0.0])\n"
+        "    return {'entries': 0, 'bytes': 0}\n"
+        "cache.CacheStore.status = status\n"
+        "app.main()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, "cache", "status"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0
+    assert "<string>:5: RuntimeWarning: divide by zero" in result.stderr
+
+
+def test_warning_about_an_option_is_one_logged_line(
+    traces: list[str], tmp_path: pathlib.Path
+) -> None:
+    manifest = tmp_path / "compare.yaml"
+    manifest.write_text(
+        "groups:\n"
+        f"  - {{label: a, path: {json.dumps(traces[0])}}}\n"
+        f"  - {{label: b, path: {json.dumps(traces[1])}}}\n"
+    )
+    log_file = tmp_path / "run.jsonl"
+    result = _run(
+        *("compare", *traces, "--manifest", str(manifest)),
+        *("--log-file", str(log_file)),
+        env={"COLUMNS": "20"},
+    )
+    message = "Positional traces are ignored when --manifest is given."
+    assert result.stderr == f"warning: {message}\n"
+    logged = [json.loads(line) for line in _lines(log_file)]
+    assert [r["msg"] for r in logged if r["level"] == "warning"] == [message]

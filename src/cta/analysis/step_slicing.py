@@ -13,6 +13,7 @@ import warnings
 import numpy as np
 import polars as pl
 
+from cta import log
 from cta import models
 from cta.analysis import intervals
 from cta.ingest import cache
@@ -180,7 +181,7 @@ def _slice_steps_and_kernels_impl(
             f"--warmup-steps={config.warmup_steps} but a rank has at most "
             f"{steps_on_longest_rank} step(s) "
             "(no NVTX step markers?); nothing was skipped.",
-            RuntimeWarning,
+            log.CtaWarning,
             stacklevel=3,
         )
         warmup_steps = 0

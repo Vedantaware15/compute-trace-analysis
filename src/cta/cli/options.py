@@ -77,12 +77,14 @@ def logged(
 ) -> Callable[..., None]:
     """Adds the logging options to a command and logs its run.
 
+    With or without the options, CTA's warnings are printed as one line each.
+
     Args:
         command: The command function. It does not get the options itself.
         runs_program: Whether the command runs a program of the user. The
-            text of an error can then hold the program's arguments, so only
-            the type is logged. The log file must be outside ``--out-dir``,
-            which has to be empty.
+            text of an error or warning can then hold the program's
+            arguments, so only the type is logged. The log file must be
+            outside ``--out-dir``, which has to be empty.
 
     Returns:
         The function to register with Typer.
@@ -108,11 +110,12 @@ def logged(
         )
         out_dir = arguments["out_dir"] if runs_program else None
         session = _open_session(options, out_dir)
-        if session is None:
-            command(**arguments)
-            return
-        with session, _logged_run(ctx, name_errors_only=runs_program):
-            command(**arguments)
+        with log.warnings_as_lines(log_text=not runs_program):
+            if session is None:
+                command(**arguments)
+                return
+            with session, _logged_run(ctx, name_errors_only=runs_program):
+                command(**arguments)
 
     added = {
         "ctx": (typer.Context, inspect.Parameter.empty),

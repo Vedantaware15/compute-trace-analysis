@@ -10,6 +10,7 @@ import threading
 import polars as pl
 import pytest
 
+from cta import log
 from cta import models
 from cta.adapters import common
 from cta.ingest import cache
@@ -237,6 +238,22 @@ def test_cached_entry_repeats_only_the_warnings_of_its_adapter(
             store.get_or_ingest(_artifact(), _WarningAdapter())
             store.get_or_ingest(quiet, _WritingAdapter())
         assert [str(w.message) for w in caught] == ["demo: no step markers"]
+
+
+def test_warning_label_is_not_saved_with_the_entry(
+    tmp_path: pathlib.Path,
+) -> None:
+    store = cache.CacheStore(tmp_path)
+    with pytest.warns(log.CtaWarning) as caught:
+        for label in ("base", "cand"):
+            with cache.label_warnings(label):
+                store.get_or_ingest(_artifact(), _WarningAdapter())
+        store.get_or_ingest(_artifact(), _WarningAdapter())
+    assert [str(w.message) for w in caught] == [
+        "base: demo: no step markers",
+        "cand: demo: no step markers",
+        "demo: no step markers",
+    ]
 
 
 @pytest.mark.filterwarnings("error")

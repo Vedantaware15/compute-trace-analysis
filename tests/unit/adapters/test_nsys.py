@@ -728,6 +728,34 @@ def test_missing_step_markers_warn_again_from_the_cache(
             cta.analyze(db_path, cache_dir=tmp_path / "cache")
 
 
+def test_warnings_name_the_trial_when_files_share_a_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    paths = [
+        tmp_path / name
+        for name in ("a/t.sqlite", "b/t.sqlite", "c/t.sqlite", "own.sqlite")
+    ]
+    for path in paths:
+        path.parent.mkdir(exist_ok=True)
+        nsys_fixture.write_sqlite(path)
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.execute("DELETE FROM NVTX_EVENTS")
+            connection.commit()
+    with pytest.warns(RuntimeWarning, match="no NVTX step markers") as caught:
+        cta.compare(
+            paths[:2],
+            *paths[2:],
+            labels=["base", "cand", "other"],
+            cache_dir=tmp_path / "cache",
+        )
+    assert sorted(str(w.message).split(": no NVTX")[0] for w in caught) == [
+        "base #0: t.sqlite",
+        "base #1: t.sqlite",
+        "cand: t.sqlite",
+        "own.sqlite",
+    ]
+
+
 def test_plots_place_kernels_of_a_trace_without_step_markers(
     tmp_path: pathlib.Path,
 ) -> None:

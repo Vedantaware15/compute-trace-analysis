@@ -41,6 +41,7 @@ def read_events(path):
 
 The first argument is the name of the event. Keep it the same when you reword the message, because tests and scripts match on it. `debug`, `info` and `warning` log one record. `span` and `debug_span` also log how long their block took.
 
+- `_log.warning` is only printed with `-v`. To always warn about a trace, call `cta.ingest.cache.warn` with a text that names the file. CTA repeats it when the tables come from the cache.
 - Log once per file or table, with counts. A call for every event slows a trace down.
 - Pass names from a trace as arguments or fields, never inside the message text.
 - Don't log command lines, environment variables or host names. People attach logs to public issues.
