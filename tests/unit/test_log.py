@@ -212,6 +212,7 @@ def test_threads_keep_their_own_fields(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "run.jsonl"
     with (
         log.configure("off", file=path),
+        log.fields(run="shared"),
         futures.ThreadPoolExecutor(4) as pool,
     ):
         for future in [
@@ -221,7 +222,8 @@ def test_threads_keep_their_own_fields(tmp_path: pathlib.Path) -> None:
             future.result()
     records = _records(path)
     assert len(records) == 400
-    assert all(r["msg"] == str(r["data"]["group"]) for r in records)
+    for record in records:
+        assert record["data"] == {"run": "shared", "group": int(record["msg"])}
 
 
 def test_span_logs_its_duration_and_parent(tmp_path: pathlib.Path) -> None:
@@ -590,14 +592,23 @@ def test_partial_writes_are_completed(
     assert _records(path)[0]["msg"] == "message"
 
 
-def test_closed_stderr_does_not_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("closed", [True, False])
+def test_unusable_stderr_only_ends_the_console_log(
+    closed: bool,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "run.jsonl"
     stream = io.StringIO()
     stream.close()
-    with log.configure("info"):
-        for broken in (stream, None):
-            monkeypatch.setattr(sys, "stderr", broken)
-            _logger.info("e", "message")
+    with log.configure("info", file=path):
+        monkeypatch.setattr(sys, "stderr", stream if closed else None)
+        _logger.info("e", "during")
         monkeypatch.undo()
+        _logger.info("e", "after")
+    assert [record["msg"] for record in _records(path)] == ["during", "after"]
+    assert capsys.readouterr().err == ""
 
 
 def test_log_file_survives_logging_shutdown(tmp_path: pathlib.Path) -> None:
