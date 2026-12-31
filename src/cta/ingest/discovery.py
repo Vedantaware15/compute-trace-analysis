@@ -87,8 +87,9 @@ def resolve_bundle(
     Args:
         source: A trace file, a directory, a glob pattern or trace files.
         label: Label of the bundle. Defaults to the file stem, the
-            directory's ``label`` metadata or its name, the glob's parent
-            directory name, or the stem of the first file in the list.
+            directory's ``label`` metadata or its name, the name of the
+            glob's closest parent directory without a wildcard, or the stem
+            of the first file in the list.
         metadata: Metadata to attach to the bundle.
 
     Returns:
@@ -123,6 +124,13 @@ def resolve_bundle(
     )
 
 
+def _label_from_glob(pattern: str) -> str:
+    for folder in pathlib.Path(pattern).parents:
+        if folder.name and folder.name == glob.escape(folder.name):
+            return folder.name
+    return "glob"
+
+
 def _bundle_from_glob(
     pattern: str, label: str | None, metadata: dict[str, Any]
 ) -> models.RunBundle:
@@ -134,7 +142,7 @@ def _bundle_from_glob(
     )
     if not matched_paths:
         raise FileNotFoundError(f"No trace files matched pattern: {pattern}")
-    run_label = label or pathlib.Path(pattern).parent.name or "glob"
+    run_label = label or _label_from_glob(pattern)
     return _bundle_from_files(
         matched_paths, run_id=run_label, label=run_label, metadata=metadata
     )

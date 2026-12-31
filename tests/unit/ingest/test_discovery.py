@@ -17,6 +17,7 @@ from cta.adapters import common
 from cta.adapters.jax import reader as jax_reader
 from cta.adapters.kineto import reader as kineto_reader
 from cta.ingest import discovery
+from tests._fixtures import kineto as kineto_fixture
 
 
 def test_peek_text_plain_text(tmp_path: pathlib.Path) -> None:
@@ -195,3 +196,28 @@ def test_directory_reads_utf8_metadata_under_an_ascii_locale(
     assert completed.returncode == 0, completed.stderr
     metadata = json.loads(completed.stdout)
     assert metadata["model"] == "Llama 3 \u2014 r\u00e9sum\u00e9"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "label"),
+    [
+        ("run/*/t.json", "run"),
+        ("run/rank?/t.json", "run"),
+        ("run/rank[01]/*.json", "run"),
+        ("run/**/t.json", "run"),
+        ("run/rank0/*.json", "rank0"),
+        ("*/*/t.json", "glob"),
+    ],
+)
+def test_glob_is_labelled_with_its_closest_named_folder(
+    pattern: str,
+    label: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "run" / "rank0" / "t.json"
+    path.parent.mkdir(parents=True)
+    kineto_fixture.write_trace(path)
+    monkeypatch.chdir(tmp_path)
+    assert discovery.resolve_bundle(pattern).label == label
+    assert discovery.resolve_bundle(pattern, label="*").label == "*"

@@ -344,6 +344,11 @@ def compare_scalar_metrics(
     )
 
 
+def _column(table: pl.DataFrame, name: str) -> pl.Expr:
+    """Returns the column with exactly this name; ``pl.col`` expands "*"."""
+    return pl.lit(table[name])
+
+
 def compare_entity_tables(
     group_labels: list[str],
     group_tables: list[pl.DataFrame],
@@ -402,18 +407,20 @@ def compare_entity_tables(
     if merged is None or merged.is_empty():
         return pl.DataFrame({key_column: []})
 
-    fill_nulls = [pl.col(label).fill_null(0.0) for label in group_labels]
+    fill_nulls = [
+        _column(merged, label).fill_null(0.0) for label in group_labels
+    ]
     if count_column:
         fill_nulls.extend(
-            pl.col(f"{label}_count").fill_null(0)
+            _column(merged, f"{label}_count").fill_null(0)
             for label in group_labels
             if f"{label}_count" in merged.columns
         )
     merged = merged.with_columns(fill_nulls).sort(key_column)
 
     if len(group_labels) == 2:
-        baseline = pl.col(group_labels[0])
-        candidate = pl.col(group_labels[1])
+        baseline = _column(merged, group_labels[0])
+        candidate = _column(merged, group_labels[1])
         numerator, denominator = (
             (baseline, candidate) if lower_is_better else (candidate, baseline)
         )
@@ -430,7 +437,7 @@ def compare_entity_tables(
         )
         order = pl.col("delta").abs()
     elif len(group_labels) == 1:
-        values = pl.col(group_labels[0])
+        values = _column(merged, group_labels[0])
         total = float(merged[group_labels[0]].sum())
         share_pct = (
             (values / total * 100.0) if abs(total) > _NEAR_ZERO else pl.lit(0.0)
@@ -438,5 +445,5 @@ def compare_entity_tables(
         merged = merged.with_columns(share_pct.alias("share_pct"))
         order = values
     else:
-        order = pl.col(group_labels[0])
+        order = _column(merged, group_labels[0])
     return merged.sort(order, descending=True, maintain_order=True)

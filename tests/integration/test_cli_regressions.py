@@ -799,3 +799,19 @@ def test_existing_file_is_not_an_output_directory(
     assert result.exit_code == 2, result.exception
     assert "existing-file" in result.stderr.replace("\n", "")
     assert "Traceback" not in result.stderr
+
+
+def test_analyze_takes_a_quoted_pattern_that_ends_in_a_wildcard_folder(
+    tmp_path: pathlib.Path,
+) -> None:
+    for rank in range(2):
+        folder = tmp_path / "run" / f"rank{rank}"
+        folder.mkdir(parents=True)
+        kineto.write_trace(folder / "trace.json")
+    result = cli_runner.invoke(
+        cli_app.app,
+        ["analyze", str(tmp_path / "run" / "*" / "trace.json")]
+        + ["--format", "json", "--cache-dir", str(tmp_path / "cache")],
+    )
+    assert result.exit_code == 0, result.exception
+    assert json.loads(result.stdout)["groups"] == ["run"]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `cta analyze 'run/*/trace.json'`, with the pattern in quotes, crashed with a Polars error. The run got the label `*`, which Polars reads as "every column". A label such as `*` or `^a.*$` given with `--labels` or in a manifest crashed too. Any such label now works, and a pattern gets the name of its closest folder without a wildcard, here `run` (#177).
+
 - When the traces of two runs had the same file name and both lacked step markers, only one warning was printed. Each run now gets its own, which starts with the run's label in the report. This also applies to `cta.compare` in Python (#176).
 
 - `cta` printed a warning as two lines, with the path and source line of the CTA code that raised it. It is now one line, `warning: <text>`, and `--log-file` records it. Warnings from other packages look as before. In Python, CTA's warnings have the new class `cta.log.CtaWarning`, a kind of `RuntimeWarning`, so existing filters still work (#176).
