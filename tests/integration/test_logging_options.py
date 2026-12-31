@@ -557,6 +557,21 @@ def test_python_still_decides_about_warnings(
     assert ("CtaWarning" in result.stderr) == (action == "error")
 
 
+def test_only_warnings_of_cta_lose_their_source_line() -> None:
+    original = warnings.formatwarning
+    place = ("/x/cta/dag.py", 3)
+    with pytest.raises(KeyError), output.warnings_as_lines():
+        other = RuntimeWarning("divide by zero")
+        assert warnings.formatwarning(
+            other, RuntimeWarning, *place
+        ) == original(other, RuntimeWarning, *place)
+        own = log.CtaWarning("two\nlines, 50% bad")
+        line = warnings.formatwarning(own, log.CtaWarning, *place)
+        assert line == "warning: two\\nlines, 50% bad\n"
+        raise KeyError("x")
+    assert warnings.formatwarning is original
+
+
 def test_numpy_warning_keeps_its_source_line(tmp_path: pathlib.Path) -> None:
     log_file = tmp_path / "run.jsonl"
     code = (

@@ -493,6 +493,7 @@ def test_unusable_home_directory_changes_nothing(
         ("%s: %d steps", ("50%.sqlite", 3), "50%.sqlite: 3 steps"),
         ("%s", ("two\nlines \x1b[31m",), "two\\nlines \\x1b[31m"),
         ("%s", (_Unprintable(),), "%s (the arguments do not fit)"),
+        ("%s", ("x" * 3000,), "x" * 2000 + "... [3000 characters]"),
     ],
 )
 def test_warn_raises_its_message_as_one_line(
@@ -501,6 +502,21 @@ def test_warn_raises_its_message_as_one_line(
     with pytest.warns(log.CtaWarning) as caught:
         log.warn("e", msg, *args)
     assert [str(w.message) for w in caught] == [text]
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("two\nlines \x1b[31m", "two\\nlines \\x1b[31m"),
+        (_Unprintable(), "<_Unprintable>"),
+    ],
+)
+def test_warning_raised_without_warn_is_one_line_too(
+    text: object, shown: str
+) -> None:
+    with pytest.warns(log.CtaWarning) as caught:
+        warnings.warn(log.CtaWarning(text), stacklevel=1)
+    assert [str(w.message) for w in caught] == [shown]
 
 
 def test_warn_is_logged_even_if_python_hides_or_raises_it(

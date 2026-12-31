@@ -73,8 +73,14 @@ class CtaWarning(RuntimeWarning):
     """A warning from CTA itself, about a trace or an option.
 
     NumPy's warnings are RuntimeWarnings too, and Python attributes them to
-    the file of CTA that called NumPy. This class tells them apart.
+    the file of CTA that called NumPy. This class tells them apart. Its text
+    is one line without control characters, because names in it can come from
+    a trace.
     """
+
+    def __init__(self, text: object) -> None:
+        """Cleans the text like that of a log record."""
+        super().__init__(_one_line(str(_clean(text))))
 
 
 class EventLogger:
@@ -392,9 +398,7 @@ def warn(
     if _session is not None:
         get_logger(_WARNINGS)._emit(logging.WARNING, event, msg, args, fields)
     record = logging.LogRecord("", logging.WARNING, "", 0, msg, args, None)
-    warnings.warn(
-        _one_line(_message(record)), CtaWarning, stacklevel=stacklevel + 1
-    )
+    warnings.warn(CtaWarning(_raw_message(record)), stacklevel=stacklevel + 1)
 
 
 def parse_levels(spec: str) -> dict[str, int]:
@@ -666,11 +670,14 @@ def _one_line(text: str) -> str:
 
 
 def _message(record: logging.LogRecord) -> str:
+    return _clean_text(_raw_message(record))
+
+
+def _raw_message(record: logging.LogRecord) -> str:
     try:
-        text = record.getMessage()
+        return record.getMessage()
     except Exception:
-        text = f"{record.msg} (the arguments do not fit)"
-    return _clean_text(text)
+        return f"{record.msg} (the arguments do not fit)"
 
 
 def _field_text(value: object) -> str:
