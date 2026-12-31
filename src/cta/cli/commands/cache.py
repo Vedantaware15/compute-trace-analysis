@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 
+from cta.cli import options
 from cta.cli import output
 
 cache_app = typer.Typer(
@@ -18,7 +19,6 @@ cache_app = typer.Typer(
 # their --help text, which is currently empty.
 
 
-@cache_app.command("status")
 def cache_status(
     cache_dir: Annotated[
         pathlib.Path, typer.Option("--cache-dir")
@@ -34,7 +34,6 @@ def cache_status(
     )
 
 
-@cache_app.command("clear")
 def cache_clear(
     cache_dir: Annotated[
         pathlib.Path, typer.Option("--cache-dir")
@@ -51,4 +50,6 @@ def cache_clear(
 
 def register(app: typer.Typer) -> None:
     """Adds the ``cta cache`` command group to the application."""
+    cache_app.command("status")(options.logged(cache_status))
+    cache_app.command("clear")(options.logged(cache_clear))
     app.add_typer(cache_app, name="cache")

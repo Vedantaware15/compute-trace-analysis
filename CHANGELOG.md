@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- There was no way to see what CTA did when a result was wrong, empty or slow. Every command now takes `-v` and `-vv` to show it on stderr, `--log-level` to choose the level per module, and `--log-file` to write it to a JSON lines file. `CTA_LOG` sets the level for every run. For now this shows the versions, the exit code, the time and any error; the steps in between will follow. `cta profile` needs `--` before a program with options of the same names, because CTA now takes them instead of stopping with an error (#176).
+
 - Plugins and notebooks had no way to log through CTA. The new `cta.log` module has event loggers, timed blocks and sessions that print the records on stderr or append them to a JSON lines file. See `docs/extending.md` (#176).
 
 - Missing traces and invalid export paths could print a traceback; the CLI now reports the path and exits with code 2. Unsupported report formats fail before analysis. Plotting a manifest now respects an explicit cache directory instead of ignoring it, and a profiler killed by a signal returns the shell-compatible exit code (#53).

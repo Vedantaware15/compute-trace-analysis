@@ -46,7 +46,7 @@ The first argument is the name of the event. Keep it the same when you reword th
 - Don't log command lines, environment variables or host names. People attach logs to public issues.
 - In a thread pool, submit jobs with `contextvars.copy_context().run` to keep the fields of `log.fields`.
 
-A plugin module `my_package.my_format` logs as `cta.ext.my_package.my_format`. To see its records, for example in a notebook:
+A plugin module `my_package.my_format` logs as `cta.ext.my_package.my_format`. Its records are part of what `-v` shows, and `--log-level ext.my_package=debug` shows only yours. In a notebook:
 
 ```python
 with log.configure("info,ext.my_package=debug", file="run.jsonl"):

@@ -9,6 +9,7 @@ from rich import markup as rich_markup
 from rich import table
 import typer
 
+from cta.cli import options
 from cta.cli import output
 
 
@@ -300,4 +301,4 @@ def plot_command(
 
 def register(app: typer.Typer) -> None:
     """Adds ``cta plot`` to the application."""
-    app.command("plot")(plot_command)
+    app.command("plot")(options.logged(plot_command))

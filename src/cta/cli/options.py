@@ -1,0 +1,270 @@
+"""The logging options, which ``cta`` and each of its commands take."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+import contextlib
+import dataclasses
+import functools
+import inspect
+import os
+import pathlib
+import platform
+import sys
+import time
+from typing import Annotated, Any
+
+import typer
+
+import cta
+from cta import log
+from cta.cli import output
+
+_log = log.get_logger(__name__)
+_ENV_VAR = "CTA_LOG"
+_PANEL = "Logging"
+
+Verbose = Annotated[
+    int,
+    typer.Option(
+        "--verbose",
+        "-v",
+        count=True,
+        show_default=False,
+        rich_help_panel=_PANEL,
+        help="Show on stderr what CTA does; -vv shows every detail.",
+    ),
+]
+LogLevel = Annotated[
+    str | None,
+    typer.Option(
+        "--log-level",
+        rich_help_panel=_PANEL,
+        help="What to show on stderr: debug, info, warning or off, also per "
+        "module, as in 'info,ingest=debug'. The CTA_LOG variable sets the "
+        "default.",
+    ),
+]
+LogFile = Annotated[
+    pathlib.Path | None,
+    typer.Option(
+        "--log-file",
+        rich_help_panel=_PANEL,
+        help="Append every detail to this file, one JSON object per line. It "
+        "can contain paths and names from your traces.",
+    ),
+]
+
+
+@dataclasses.dataclass(frozen=True)
+class LogOptions:
+    """The logging options given before or after a command's name."""
+
+    verbose: int = 0
+    level: str | None = None
+    file: pathlib.Path | None = None
+
+    def spec(self) -> str | None:
+        """Returns the levels for stderr, or None if no option sets them."""
+        parts = [self.level] if self.level is not None else []
+        if self.verbose:
+            parts.insert(0, "info" if self.verbose == 1 else "debug")
+        return ",".join(parts) if parts else None
+
+
+def logged(
+    command: Callable[..., None], *, runs_program: bool = False
+) -> Callable[..., None]:
+    """Adds the logging options to a command and logs its run.
+
+    Args:
+        command: The command function. It does not get the options itself.
+        runs_program: Whether the command runs a program of the user. The
+            text of an error can then hold the program's arguments, so only
+            the type is logged. The log file must be outside ``--out-dir``,
+            which has to be empty.
+
+    Returns:
+        The function to register with Typer.
+    """
+    signature = inspect.signature(command, eval_str=True)
+
+    @functools.wraps(command)
+    def run(
+        *,
+        ctx: typer.Context,
+        verbose: int,
+        log_level: str | None,
+        log_file: pathlib.Path | None,
+        **arguments: Any,
+    ) -> None:
+        before = ctx.find_root().obj
+        if not isinstance(before, LogOptions):
+            before = LogOptions()
+        options = LogOptions(
+            verbose=before.verbose + verbose,
+            level=before.level if log_level is None else log_level,
+            file=log_file or before.file,
+        )
+        out_dir = arguments["out_dir"] if runs_program else None
+        session = _open_session(options, out_dir)
+        if session is None:
+            command(**arguments)
+            return
+        with session, _logged_run(ctx, name_errors_only=runs_program):
+            command(**arguments)
+
+    added = {
+        "ctx": (typer.Context, inspect.Parameter.empty),
+        "verbose": (Verbose, 0),
+        "log_level": (LogLevel, None),
+        "log_file": (LogFile, None),
+    }
+    parameters = [
+        *signature.parameters.values(),
+        *(
+            inspect.Parameter(
+                name,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=default,
+                annotation=annotation,
+            )
+            for name, (annotation, default) in added.items()
+        ),
+    ]
+    # Typer reads both to build the options.
+    run.__signature__ = signature.replace(  # type: ignore[attr-defined]
+        parameters=parameters
+    )
+    run.__annotations__ = {
+        parameter.name: parameter.annotation for parameter in parameters
+    }
+    return run
+
+
+def _open_session(
+    options: LogOptions, out_dir: pathlib.Path | None
+) -> log.Session | None:
+    """Opens the log session that the options or ``CTA_LOG`` ask for.
+
+    Raises:
+        typer.BadParameter: The level is unknown or the file can't be used.
+    """
+    spec = options.spec()
+    if spec is not None:
+        try:
+            log.parse_levels(spec)
+        except ValueError as exc:
+            raise typer.BadParameter(
+                str(exc), param_hint="--log-level"
+            ) from exc
+    else:
+        spec = _spec_from_environment()
+    if spec is None and options.file is None:
+        return None
+    try:
+        _check_outside(options.file, out_dir)
+        return log.configure(spec or "off", file=options.file)
+    except OSError as exc:
+        raise typer.BadParameter(
+            f"Cannot open '{options.file}': {exc.strerror}",
+            param_hint="--log-file",
+        ) from exc
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--log-file") from exc
+
+
+def _spec_from_environment() -> str | None:
+    spec = os.environ.get(_ENV_VAR, "").strip()
+    if not spec:
+        return None
+    try:
+        log.parse_levels(spec)
+    except ValueError as exc:
+        output.print_warning(f"{_ENV_VAR} is ignored. {exc}")
+        return None
+    return spec
+
+
+def _check_outside(
+    file: pathlib.Path | None, out_dir: pathlib.Path | None
+) -> None:
+    if file is None or out_dir is None:
+        return
+    if file.resolve().is_relative_to(out_dir.resolve()):
+        raise ValueError(
+            f"'{file}' is inside --out-dir, which has to be empty."
+        )
+
+
+@contextlib.contextmanager
+def _logged_run(
+    ctx: typer.Context, *, name_errors_only: bool
+) -> Iterator[None]:
+    """Logs the start and the end of a command, and the error it hit."""
+    name = _command_name(ctx)
+    _log.info(
+        "run.start",
+        "cta %s %s",
+        cta.__version__,
+        name,
+        python=platform.python_version(),
+        polars=_installed_version("polars"),
+        numpy=_installed_version("numpy"),
+        system=f"{platform.system()} {platform.machine()}",
+    )
+    start = time.perf_counter()
+    exit_code = 0
+    try:
+        yield
+    except BaseException as exc:
+        exit_code = getattr(exc, "exit_code", 1)
+        error = exc.__cause__ if isinstance(exc, typer.Exit) else exc
+        if error is not None and name_errors_only:
+            _log.debug("run.error", "%s", type(error).__name__)
+        elif error is not None:
+            _log.debug("run.error", "the command failed", exc_info=error)
+        raise
+    finally:
+        _log.info(
+            "run.end",
+            "cta %s ended with exit code %d",
+            name,
+            exit_code,
+            seconds=round(time.perf_counter() - start, 3),
+        )
+        _drop_unread_stderr()
+
+
+def _installed_version(package: str) -> str:
+    from importlib import metadata
+
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _command_name(ctx: typer.Context) -> str:
+    names: list[str] = []
+    while ctx.parent is not None:
+        names.insert(0, ctx.info_name or "")
+        ctx = ctx.parent  # type: ignore[assignment]
+    return " ".join(names)
+
+
+def _drop_unread_stderr() -> None:
+    """Keeps a reader of stderr that has gone from changing the exit code.
+
+    Python flushes stderr again when it exits, and turns an error there into
+    exit code 120.
+    """
+    try:
+        if sys.stderr is not None:
+            sys.stderr.flush()
+    except BrokenPipeError:
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, sys.stderr.fileno())
+        os.close(null)
+    except (OSError, ValueError):
+        pass

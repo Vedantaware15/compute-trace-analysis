@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 
+from cta.cli import options
 from cta.cli import output
 
 
@@ -273,4 +274,4 @@ def compare_command(
 
 def register(app: typer.Typer) -> None:
     """Adds ``cta compare`` to the application."""
-    app.command("compare")(compare_command)
+    app.command("compare")(options.logged(compare_command))

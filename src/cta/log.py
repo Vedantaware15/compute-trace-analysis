@@ -92,7 +92,7 @@ class EventLogger:
         msg: str,
         /,
         *args: object,
-        exc_info: bool = False,
+        exc_info: bool | BaseException = False,
         **fields: object,
     ) -> None:
         """Logs a detail that only helps when looking for a cause."""
@@ -104,7 +104,7 @@ class EventLogger:
         msg: str,
         /,
         *args: object,
-        exc_info: bool = False,
+        exc_info: bool | BaseException = False,
         **fields: object,
     ) -> None:
         """Logs a decision that explains a result."""
@@ -116,7 +116,7 @@ class EventLogger:
         msg: str,
         /,
         *args: object,
-        exc_info: bool = False,
+        exc_info: bool | BaseException = False,
         **fields: object,
     ) -> None:
         """Logs why a result is probably not what the user wanted."""
@@ -153,7 +153,7 @@ class EventLogger:
         args: tuple[object, ...],
         fields: Mapping[str, object],
         *,
-        exc_info: bool = False,
+        exc_info: bool | BaseException = False,
         span: Span | None = None,
     ) -> None:
         if not self.std.isEnabledFor(level):

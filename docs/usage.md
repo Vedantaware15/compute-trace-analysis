@@ -107,6 +107,33 @@ cta verify-equivalence trace_a trace_b
 
 This checks a GOAL schedule against the Chakra trace it was made from: the number of ranks, the compute time and the bytes sent. These are totals, so also [plot who sends to whom](../examples/chakra_goal/README.md).
 
+## See what CTA does
+
+```bash
+cta compare a b -v                               # what CTA does, on stderr
+cta compare a b -vv                              # every detail
+cta compare a b --log-level info,ingest=debug    # every detail of one part
+cta compare a b --log-file run.jsonl             # every detail, in a file
+```
+
+These options work with every command, before or after its name. The output on stdout stays the same, so `--format json` can still be piped.
+
+`--log-file` adds to the file if it is already a CTA log, and refuses any other file. Each line is a JSON object with an `event` name:
+
+```bash
+jq -r 'select(.event == "run.end") | .msg' run.jsonl
+```
+
+The file can contain paths, file names and kernel names from your traces, so read it before you attach it to an issue. The arguments of a program that `cta profile` runs are not logged.
+
+To log every run, set `CTA_LOG` to a level such as `info` or `info,ingest=debug`. `-v` and `--log-level` replace it.
+
+With `cta profile`, put `--` before your program. Otherwise CTA takes a `-v`, `--log-level` or `--log-file` that was meant for the program, without an error:
+
+```bash
+cta profile cprofile -v -- python -m pytest -v    # the second -v is for pytest
+```
+
 ## Python
 
 ```python

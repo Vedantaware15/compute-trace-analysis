@@ -8,6 +8,7 @@ from typing import Annotated
 from rich import pretty
 import typer
 
+from cta.cli import options
 from cta.cli import output
 
 
@@ -32,4 +33,4 @@ def inspect_command(
 
 def register(app: typer.Typer) -> None:
     """Adds ``cta inspect`` to the application."""
-    app.command("inspect")(inspect_command)
+    app.command("inspect")(options.logged(inspect_command))
