@@ -8,6 +8,7 @@ lazy imports and the Chakra node-type constants.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import pathlib
 
@@ -670,6 +671,49 @@ def test_compare_entity_tables_reads_labels_literally(
     )
     assert compared.rows() == expected.rows()
     assert set(labels) <= set(compared.columns)
+
+
+@pytest.mark.parametrize(
+    ("labels", "clash"),
+    [
+        (["name"], "name"),
+        (["share_pct"], "share_pct"),
+        (["a", "delta"], "delta"),
+        (["delta_pct", "b"], "delta_pct"),
+        (["a", "speedup"], "speedup"),
+        (["a", "a"], "a', 'a_count"),
+        (["a", "a_count"], "a_count"),
+        (["a", "b", "b_count"], "b_count"),
+        (["a", "delta", "speedup"], None),
+        (["a", "share_pct"], None),
+        (["delta"], None),
+    ],
+)
+def test_compare_entity_tables_rejects_labels_that_name_its_own_columns(
+    labels: list[str], clash: str | None
+) -> None:
+    tables = [
+        pl.DataFrame({"name": ["x"], "ms": [1.0 + i], "n": [1]})
+        for i in range(len(labels))
+    ]
+    expected = (
+        contextlib.nullcontext()
+        if clash is None
+        else pytest.raises(
+            ValueError, match=rf"ambiguous columns \['{clash}'\]"
+        )
+    )
+    with expected:
+        compared = stats.compare_entity_tables(
+            labels,
+            tables,
+            key_column="name",
+            value_column="ms",
+            count_column="n",
+        )
+        assert [compared[label].item() for label in labels] == [
+            1.0 + i for i in range(len(labels))
+        ]
 
 
 @pytest.mark.parametrize("labels", _PATTERN_LIKE_LABELS)

@@ -237,11 +237,17 @@ def _check_label_columns(group_labels: list[str]) -> None:
             for label in group_labels
             for name in (label, f"{label}_std", f"{label}_delta_pct")
         ]
+    _reject_repeated_columns(group_labels, columns)
+
+
+def _reject_repeated_columns(
+    group_labels: list[str], columns: list[str]
+) -> None:
     clashes = sorted({name for name in columns if columns.count(name) > 1})
     if clashes:
         raise ValueError(
-            f"Group labels {group_labels} give ambiguous summary columns "
-            f"{clashes}; give the groups other labels."
+            f"Group labels {group_labels} give ambiguous columns {clashes}; "
+            "give the groups other labels."
         )
 
 
@@ -383,7 +389,17 @@ def compare_entity_tables(
         One row per entity: ``key_column``, one value column per group label
         and the columns above. Only a ``key_column`` column when there is
         nothing to compare.
+
+    Raises:
+        ValueError: A label gives a column that the table already has, such
+            as ``"delta"`` with two groups.
     """
+    added = {1: ["share_pct"], 2: ["delta", "delta_pct", "speedup"]}
+    names = [key_column, *group_labels, *added.get(len(group_labels), [])]
+    if count_column:
+        names += [f"{label}_count" for label in group_labels]
+    _reject_repeated_columns(group_labels, names)
+
     merged: pl.DataFrame | None = None
     for label, entities in zip(group_labels, group_tables, strict=True):
         columns = [pl.col(key_column), pl.col(value_column).alias(label)]

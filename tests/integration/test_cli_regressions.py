@@ -815,3 +815,19 @@ def test_analyze_takes_a_quoted_pattern_that_ends_in_a_wildcard_folder(
     )
     assert result.exit_code == 0, result.exception
     assert json.loads(result.stdout)["groups"] == ["run"]
+
+
+@pytest.mark.parametrize("labels", ["a,delta", "a,a_count"])
+def test_label_that_names_a_result_column_is_an_error(
+    tmp_path: pathlib.Path, labels: str
+) -> None:
+    paths = [tmp_path / "x.json", tmp_path / "y.json"]
+    for path in paths:
+        kineto.write_trace(path)
+    result = cli_runner.invoke(
+        cli_app.app,
+        ["compare", *map(str, paths), "--labels", labels]
+        + ["--cache-dir", str(tmp_path / "cache")],
+    )
+    assert result.exit_code == 2, result.exception
+    assert "give the groups other labels" in " ".join(result.stderr.split())

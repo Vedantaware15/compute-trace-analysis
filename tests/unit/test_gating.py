@@ -303,7 +303,7 @@ def test_non_finite_threshold_is_rejected(threshold: str) -> None:
     ],
 )
 def test_colliding_group_labels_are_rejected(labels: list[str]) -> None:
-    with pytest.raises(ValueError, match="ambiguous summary columns"):
+    with pytest.raises(ValueError, match="ambiguous columns"):
         stats.compare_scalar_metrics(
             [("m", "x", True)], labels, [{"m": [1.0]} for _ in labels]
         )
