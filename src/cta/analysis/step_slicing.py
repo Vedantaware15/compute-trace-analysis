@@ -12,7 +12,6 @@ import pathlib
 import numpy as np
 import polars as pl
 
-from cta import log
 from cta import models
 from cta.analysis import intervals
 from cta.ingest import cache
@@ -132,6 +131,25 @@ def _number_steps(steps: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def steps_on_longest_rank(
+    steps: pl.DataFrame, config: models.AnalysisConfig
+) -> int:
+    """Returns the most steps that a requested rank has.
+
+    Args:
+        steps: The whole step table.
+        config: Rank options.
+
+    Returns:
+        The number of steps; 0 when the requested ranks have none.
+    """
+    if config.ranks is not None:
+        steps = steps.filter(pl.col("rank").is_in(list(config.ranks)))
+    if steps.is_empty():
+        return 0
+    return int(_number_steps(steps)["_i"].to_numpy().max())
+
+
 def skipped_warmup_steps(
     steps: pl.DataFrame, config: models.AnalysisConfig
 ) -> int:
@@ -145,12 +163,9 @@ def skipped_warmup_steps(
         ``config.warmup_steps``; 0 when no rank has more steps than that,
         because then nothing is skipped.
     """
-    if config.ranks is not None:
-        steps = steps.filter(pl.col("rank").is_in(list(config.ranks)))
-    if config.warmup_steps <= 0 or steps.is_empty():
+    if config.warmup_steps <= 0:
         return 0
-    steps_on_longest_rank = int(_number_steps(steps)["_i"].to_numpy().max())
-    if steps_on_longest_rank <= config.warmup_steps:
+    if steps_on_longest_rank(steps, config) <= config.warmup_steps:
         return 0
     return config.warmup_steps
 
@@ -173,19 +188,9 @@ def _slice_steps_and_kernels_impl(
     if steps.is_empty():
         return steps, kernels
     steps = _number_steps(steps)
-    steps_on_longest_rank = int(steps["_i"].to_numpy().max())
     warmup_steps = max(config.warmup_steps, 0)
-    if steps_on_longest_rank <= warmup_steps:
-        log.warn(
-            "slice.warmup_ignored",
-            "--warmup-steps=%d but a rank has at most %d step(s) "
-            "(no NVTX step markers?); nothing was skipped.",
-            config.warmup_steps,
-            steps_on_longest_rank,
-            stacklevel=3,
-            warmup_steps=config.warmup_steps,
-            steps_on_longest_rank=steps_on_longest_rank,
-        )
+    if int(steps["_i"].to_numpy().max()) <= warmup_steps:
+        # The engine warns about this, once per step table.
         warmup_steps = 0
     is_kept = pl.col("_i") > warmup_steps
     if config.max_steps is not None:
