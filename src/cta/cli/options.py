@@ -218,8 +218,9 @@ def _logged_run(
     try:
         yield
     except BaseException as exc:
-        exit_code = getattr(exc, "exit_code", 1)
-        error = exc.__cause__ if isinstance(exc, typer.Exit) else exc
+        exit_code = _exit_code(exc)
+        is_exit = isinstance(exc, (typer.Exit, SystemExit))
+        error = exc.__cause__ if is_exit else exc
         if error is not None and name_errors_only:
             _log.debug("run.error", "%s", type(error).__name__)
         elif error is not None:
@@ -234,6 +235,17 @@ def _logged_run(
             seconds=round(time.perf_counter() - start, 3),
         )
         _drop_unread_stderr()
+
+
+def _exit_code(exc: BaseException) -> int:
+    """Returns the exit code of a process that ends with this exception."""
+    if isinstance(exc, KeyboardInterrupt):
+        return 130
+    if not isinstance(exc, SystemExit):
+        return getattr(exc, "exit_code", 1)
+    if exc.code is None:
+        return 0
+    return exc.code if isinstance(exc.code, int) else 1
 
 
 def _installed_version(package: str) -> str:

@@ -97,10 +97,16 @@ def test_parse_levels() -> None:
         "cta.engine": logging.CRITICAL + 1,
     }
     assert log.parse_levels("ingest=debug")["cta"] == logging.WARNING
+    assert log.parse_levels("cta=debug") == {"cta": logging.DEBUG}
+    for module in ("ext", "ext.My_Package.fmt", "ext.my-plugin"):
+        assert log.parse_levels(f"{module}=off")[f"cta.{module}"] > 50
 
 
 @pytest.mark.parametrize(
-    "spec", ["", " , ", "verbose", "ingest", "ingest=", "=debug", "a=b=c"]
+    "spec",
+    ["", " , ", "verbose", "ingest", "ingest=", "=debug", "a=b=c"]
+    + ["a=b=debug", "ingest==debug", "ingest.=debug", ".ingest=debug"]
+    + ["Ingest=debug", "in gest=debug", "ext.=debug", "cta.=debug"],
 )
 def test_parse_levels_rejects(spec: str) -> None:
     with pytest.raises(ValueError, match="log level"):
@@ -224,7 +230,7 @@ def test_span_logs_its_duration_and_parent(tmp_path: pathlib.Path) -> None:
         log.configure("off", file=path),
         _logger.span("outer", "reading %s", "a", files=1) as outer,
     ):
-        with _logger.span("inner", "parsing", level=logging.DEBUG) as inner:
+        with _logger.debug_span("inner", "parsing") as inner:
             _logger.debug("detail", "inside")
         outer.set(rows=7, files=2)
     records = {record["event"]: record for record in _records(path)}
@@ -261,6 +267,19 @@ def test_span_names_the_error_and_lets_it_through(
     _, end, after = _records(path)
     assert end["data"]["error"] == "KeyError"
     assert after["span"] is None
+
+
+def test_span_takes_a_field_with_any_name(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "run.jsonl"
+    names = {"level": "L2", "event": "e", "msg": "m", "exc_info": 3}
+    with log.configure("off", file=path):
+        for span in (_logger.span, _logger.debug_span):
+            with span("cache", "reading", **names):
+                pass
+    records = _records(path)
+    assert [r["level"] for r in records] == ["debug", "info", "debug", "debug"]
+    for record in records:
+        assert names.items() <= record["data"].items()
 
 
 def test_disabled_logging_formats_nothing() -> None:
@@ -364,6 +383,37 @@ def test_message_that_does_not_fit_its_arguments_is_kept(
     assert lines[2].endswith("still on")
 
 
+def test_record_that_cannot_be_formatted_is_replaced(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "run.jsonl"
+    with log.configure("info", file=path) as session:
+        _logger.std.info(_Unprintable())
+        _logger.info("e", "next")
+    replaced, following = _records(path)
+    assert replaced["msg"] == "a record could not be formatted (RuntimeError)"
+    assert replaced["event"] == "log.unformatted"
+    assert replaced["src"].startswith("test_log:")
+    assert replaced["logger"] == "cta.ingest.cache"
+    assert following["msg"] == "next"
+    assert following["run"] == session.run_id
+    first, second = capsys.readouterr().err.splitlines()
+    assert "ingest.cache: a record could not be formatted" in first
+    assert "ingest.cache: next" in second
+
+
+def test_logger_name_that_is_not_valid_text_is_escaped(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "run.jsonl"
+    with log.configure("info", file=path):
+        log.get_logger("plug\udc80in").info("e", "message")
+    (record,) = _records(path)
+    assert record["logger"] == "cta.ext.plug\\udc80in"
+    assert record["msg"] == "message"
+    assert "ext.plug\\udc80in: message" in capsys.readouterr().err
+
+
 def test_text_from_a_trace_cannot_forge_lines_or_colours(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -441,6 +491,18 @@ def test_log_file_is_private_and_appended_to(tmp_path: pathlib.Path) -> None:
     assert len({record["run"] for record in _records(path)}) == 2
 
 
+def test_log_continues_on_a_new_line_after_a_cut_off_record(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = tmp_path / "run.jsonl"
+    path.write_text('{"v":1,"msg":"cut o')
+    with log.configure("off", file=path):
+        _logger.info("e", "next")
+    cut_off, following = path.read_text().splitlines()
+    assert cut_off == '{"v":1,"msg":"cut o'
+    assert json.loads(following)["msg"] == "next"
+
+
 def test_late_record_does_not_reopen_the_file(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "run.jsonl"
     with log.configure("off", file=path):
@@ -485,11 +547,32 @@ def test_failing_log_file_is_reported_once(
     def full(fd: int, data: bytes) -> int:
         raise OSError(28, "No space left on device")
 
-    with log.configure("off", file=tmp_path / "run.jsonl"):
-        monkeypatch.setattr(os, "write", full)
+    path = tmp_path / "run.jsonl"
+    path.write_text('{"v":1,"msg":"cut o')
+    monkeypatch.setattr(os, "write", full)
+    with log.configure("off", file=path):
         _logger.info("e", "one")
         _logger.info("e", "two")
         monkeypatch.undo()
+    err = capsys.readouterr().err
+    assert err.startswith("warning: writing the log file failed: ")
+    assert err.count("\n") == 1
+
+
+def test_error_on_closing_the_log_file_is_reported(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    close = os.close
+
+    def failing(fd: int) -> None:
+        close(fd)
+        raise OSError(5, "Input/output error")
+
+    with log.configure("off", file=tmp_path / "run.jsonl"):
+        monkeypatch.setattr(os, "close", failing)
+    monkeypatch.undo()
     err = capsys.readouterr().err
     assert err.startswith("warning: writing the log file failed: ")
     assert err.count("\n") == 1

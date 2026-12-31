@@ -42,6 +42,8 @@ _LEVELS: Final = {
     "warning": logging.WARNING,
     "off": logging.CRITICAL + 1,
 }
+# Only plugins (ext) can have capitals or other characters in their names.
+_MODULE_RE: Final = re.compile(r"[a-z0-9_]+(\.[a-z0-9_]+)*|ext(\.[^\s.=]+)+")
 # One value from a trace must not flood the log or break the JSON writer.
 _MAX_TEXT: Final = 2_000
 _MAX_TRACEBACK: Final = 20_000
@@ -128,22 +130,32 @@ class EventLogger:
         msg: str,
         /,
         *args: object,
-        level: int = logging.INFO,
         **fields: object,
     ) -> Span:
         """Returns a context manager that logs how long its block took.
 
-        It logs ``<event>.start`` at DEBUG on entry and ``event`` at ``level``
-        on exit, with ``dur_ms`` and, if the block raised, ``error``.
+        It logs ``<event>.start`` at DEBUG on entry and ``event`` at INFO on
+        exit, with ``dur_ms`` and, if the block raised, ``error``. Don't
+        ``yield`` inside the block: the caller's records would get its id.
 
         Args:
             event: Name of the event.
             msg: The message, with ``%`` placeholders for ``args``.
             *args: Arguments of the message.
-            level: Level of the record on exit.
             **fields: Fields of both records.
         """
-        return Span(self, level, event, msg, args, fields)
+        return Span(self, logging.INFO, event, msg, args, fields)
+
+    def debug_span(
+        self,
+        event: str,
+        msg: str,
+        /,
+        *args: object,
+        **fields: object,
+    ) -> Span:
+        """Returns a :meth:`span` that logs at DEBUG on exit too."""
+        return Span(self, logging.DEBUG, event, msg, args, fields)
 
     def _emit(
         self,
@@ -326,7 +338,8 @@ def fields(**values: object) -> Iterator[None]:
     """Adds fields to every record that is logged inside the block.
 
     A thread pool only keeps them for jobs that are submitted with
-    ``contextvars.copy_context().run``.
+    ``contextvars.copy_context().run``. Don't ``yield`` inside the block: the
+    caller's records would get the fields.
 
     Args:
         **values: The fields, such as ``group="baseline"``.
@@ -349,7 +362,7 @@ def parse_levels(spec: str) -> dict[str, int]:
         spec: ``"debug"``, or a list such as ``"info,ingest=debug"``, where
             ``ingest`` stands for ``cta.ingest`` and the modules in it. The
             levels are debug, info, warning and off. Without a level for
-            everything else, that is warning.
+            everything else, that is warning. ``cta`` is everything.
 
     Returns:
         The level of each logger name, ``cta`` included.
@@ -366,12 +379,14 @@ def parse_levels(spec: str) -> dict[str, int]:
         module, separator, level = item.rpartition("=")
         module = module.strip().removeprefix(f"{_ROOT}.")
         level = level.strip().lower()
-        if level not in _LEVELS or (separator and not module):
+        if level not in _LEVELS or (
+            separator and not _MODULE_RE.fullmatch(module)
+        ):
             raise ValueError(
                 f"Unknown log level '{item}' (expected {', '.join(_LEVELS)}, "
                 "or a module's level such as 'ingest=debug')."
             )
-        name = f"{_ROOT}.{module}" if separator else _ROOT
+        name = _ROOT if module in ("", _ROOT) else f"{_ROOT}.{module}"
         levels[name] = _LEVELS[level]
     return levels
 
@@ -447,7 +462,7 @@ class _SafeHandler(logging.Handler):
         if self._stopped:
             return
         try:
-            self._write(self.format(record))
+            self._write(self._line(record))
         except Exception as exc:
             self._stopped = True
             self._report(exc)
@@ -460,6 +475,12 @@ class _SafeHandler(logging.Handler):
             self.close()
         finally:
             self.release()
+
+    def _line(self, record: logging.LogRecord) -> str:
+        try:
+            return self.format(record)
+        except Exception as exc:
+            return self.format(_placeholder(record, exc))
 
     def _write(self, line: str) -> None:
         raise NotImplementedError
@@ -489,6 +510,8 @@ class _FileHandler(_SafeHandler):
             fd, self._fd = self._fd, None
             if fd is not None:
                 os.close(fd)
+        except OSError as exc:
+            self._report(exc)
         finally:
             self.release()
         super().close()
@@ -511,7 +534,7 @@ class _TextFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         clock = datetime.datetime.fromtimestamp(record.created)
-        source = record.name.removeprefix(f"{_ROOT}.")
+        source = _encodable(record.name).removeprefix(f"{_ROOT}.")
         parts = [
             f"{clock:%H:%M:%S}.{int(record.msecs):03d}",
             f"{record.levelname:<7}",
@@ -538,7 +561,7 @@ class _JsonFormatter(logging.Formatter):
                 record.created, datetime.UTC
             ).isoformat(timespec="microseconds"),
             "level": record.levelname.lower(),
-            "logger": record.name,
+            "logger": _encodable(record.name),
             "event": _clean(getattr(record, "cta_event", None)),
             "msg": _message(record),
             "run": getattr(record, "cta_run", None),
@@ -546,7 +569,7 @@ class _JsonFormatter(logging.Formatter):
             "parent": getattr(record, "cta_parent", None),
             "pid": record.process,
             "thread": _clean(record.threadName),
-            "src": f"{record.module}:{record.lineno}",
+            "src": _encodable(f"{record.module}:{record.lineno}"),
             "data": _clean(getattr(record, "cta_fields", {})),
         }
         if record.exc_info and record.exc_info[1] is not None:
@@ -570,7 +593,30 @@ def _open_log_file(path: pathlib.Path) -> int:
     if start and start != _LOG_FILE_START:
         os.close(fd)
         raise ValueError(f"'{path}' exists and is not a CTA log file.")
+    size = os.fstat(fd).st_size
+    if size and os.pread(fd, 1, size - 1) != b"\n":
+        # A full disk can cut the last line short.
+        with contextlib.suppress(OSError):
+            os.write(fd, b"\n")
     return fd
+
+
+def _placeholder(
+    record: logging.LogRecord, exc: Exception
+) -> logging.LogRecord:
+    """Returns what is logged for a record that can't be formatted."""
+    return logging.makeLogRecord(
+        {
+            "name": record.name,
+            "levelno": record.levelno,
+            "levelname": record.levelname,
+            "module": record.module,
+            "lineno": record.lineno,
+            "msg": "a record could not be formatted (%s)",
+            "args": (type(exc).__name__,),
+            "cta_event": "log.unformatted",
+        }
+    )
 
 
 def _message(record: logging.LogRecord) -> str:

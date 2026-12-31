@@ -139,6 +139,37 @@ def test_options_work_before_and_after_the_command(
 
 
 @pytest.mark.parametrize(
+    ("error", "exit_code"),
+    [
+        (KeyboardInterrupt(), 130),
+        (SystemExit(7), 7),
+        (SystemExit("a message"), 1),
+        (SystemExit(), 0),
+        (typer.Exit(3), 3),
+        (typer.BadParameter("wrong"), 2),
+        (ValueError("a bug"), 1),
+    ],
+)
+def test_logged_exit_code_is_that_of_the_process(
+    error: BaseException,
+    exit_code: int,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cta.ingest import cache
+
+    def fail(self: cache.CacheStore) -> dict[str, int]:
+        raise error
+
+    monkeypatch.setattr(cache.CacheStore, "status", fail)
+    result = _runner.invoke(
+        cli_app.app, ["cache", "status", "-v", "--cache-dir", str(tmp_path)]
+    )
+    assert result.exit_code == exit_code
+    assert f"ended with exit code {exit_code} " in result.stderr
+
+
+@pytest.mark.parametrize(
     ("args", "option"),
     [
         (["--log-level", "loud"], "--log-level"),
@@ -256,11 +287,12 @@ def test_json_output_is_the_same_with_logging(
 def test_failed_gate_exits_with_2_with_and_without_logging(
     traces: list[str],
 ) -> None:
-    command = ["compare", *traces, "--gate", "mean_step_ms=1"]
+    command = ["compare", *traces, "--gate", "mean_step_ms:+5%"]
     plain = _runner.invoke(cli_app.app, command)
     verbose = _runner.invoke(cli_app.app, [*command, "-v"])
     assert plain.exit_code == verbose.exit_code == 2
     assert "exit code 2" in verbose.stderr
+    assert "Gate failed" in plain.stdout
     assert plain.stdout == verbose.stdout
 
 

@@ -39,14 +39,15 @@ def read_events(path):
     return rows
 ```
 
-The first argument is the name of the event. Keep it the same when you reword the message, because tests and scripts match on it. `debug`, `info` and `warning` log one record, and a span also logs how long its block took.
+The first argument is the name of the event. Keep it the same when you reword the message, because tests and scripts match on it. `debug`, `info` and `warning` log one record. `span` and `debug_span` also log how long their block took.
 
 - Log once per file or table, with counts. A call for every event slows a trace down.
 - Pass names from a trace as arguments or fields, never inside the message text.
 - Don't log command lines, environment variables or host names. People attach logs to public issues.
+- Don't `yield` inside a span or `log.fields`. The records of the caller would get the wrong span or fields.
 - In a thread pool, submit jobs with `contextvars.copy_context().run` to keep the fields of `log.fields`.
 
-A plugin module `my_package.my_format` logs as `cta.ext.my_package.my_format`. Its records are part of what `-v` shows, and `--log-level ext.my_package=debug` shows only yours. In a notebook:
+A plugin module `my_package.my_format` logs as `cta.ext.my_package.my_format`. Its records are part of what `-v` shows, and `--log-level off,ext.my_package=debug` shows only yours. In a notebook:
 
 ```python
 with log.configure("info,ext.my_package=debug", file="run.jsonl"):
