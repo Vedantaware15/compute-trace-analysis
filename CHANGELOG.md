@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `cta analyze 'run/*/trace.json'`, with the pattern in quotes, crashed with a Polars error. The run got the label `*`, which Polars reads as "every column". A label such as `*` or `^a.*$` given with `--labels` or in a manifest crashed too. Any such label now works, and a pattern gets the name of its closest folder without a wildcard, here `run` (#177).
+- `cta analyze 'run/*/trace.json'`, with the pattern in quotes, crashed with a Polars error. The run got the label `*`, which Polars reads as "every column". A label such as `*` or `^a.*$` given with `--labels` or in a manifest crashed too. Any such label now works. A folder in the pattern that is only a wildcard no longer names the run, so the label here is `run` (#177).
 
 - When the traces of two runs had the same file name and both lacked step markers, only one warning was printed. Each run now gets its own, which starts with the run's label in the report. This also applies to `cta.compare` in Python (#176).
 

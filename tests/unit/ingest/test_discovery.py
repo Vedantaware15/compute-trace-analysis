@@ -202,9 +202,11 @@ def test_directory_reads_utf8_metadata_under_an_ascii_locale(
     ("pattern", "label"),
     [
         ("run/*/t.json", "run"),
-        ("run/rank?/t.json", "run"),
-        ("run/rank[01]/*.json", "run"),
         ("run/**/t.json", "run"),
+        ("run/[a-z]*/t.json", "run"),
+        ("ru*/*/t.json", "ru*"),
+        ("run/rank?/t.json", "rank?"),
+        ("run/rank[01]/*.json", "rank[01]"),
         ("run/rank0/*.json", "rank0"),
         ("*/*/t.json", "glob"),
     ],

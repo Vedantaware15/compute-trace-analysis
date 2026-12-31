@@ -11,6 +11,7 @@ import dataclasses
 import glob
 import json
 import pathlib
+import re
 from typing import Any
 
 import yaml
@@ -88,8 +89,8 @@ def resolve_bundle(
         source: A trace file, a directory, a glob pattern or trace files.
         label: Label of the bundle. Defaults to the file stem, the
             directory's ``label`` metadata or its name, the name of the
-            glob's closest parent directory without a wildcard, or the stem
-            of the first file in the list.
+            glob's closest parent directory that is more than a wildcard, or
+            the stem of the first file in the list.
         metadata: Metadata to attach to the bundle.
 
     Returns:
@@ -125,8 +126,9 @@ def resolve_bundle(
 
 
 def _label_from_glob(pattern: str) -> str:
+    """Returns the closest folder that is more than a wildcard such as "*"."""
     for folder in pathlib.Path(pattern).parents:
-        if folder.name and folder.name == glob.escape(folder.name):
+        if re.sub(r"\[[^]]*\]|[*?]", "", folder.name):
             return folder.name
     return "glob"
 
