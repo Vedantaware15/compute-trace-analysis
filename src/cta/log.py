@@ -42,6 +42,7 @@ _LEVELS: Final = {
     "warning": logging.WARNING,
     "off": logging.CRITICAL + 1,
 }
+# One value from a trace must not flood the log or break the JSON writer.
 _MAX_TEXT: Final = 2_000
 _MAX_TRACEBACK: Final = 20_000
 _MAX_ITEMS: Final = 100

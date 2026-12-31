@@ -12,6 +12,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import threading
 from typing import Any
 
 import numpy as np
@@ -148,6 +149,27 @@ def test_opening_a_session_closes_the_previous_one(
     assert capsys.readouterr().err.count("\n") == 2
     assert _records(tmp_path / "first.jsonl") == []
     assert first.run_id != second.run_id
+
+
+def test_threads_can_open_sessions_at_the_same_time() -> None:
+    barrier = threading.Barrier(8)
+
+    def open_and_close(_: int) -> None:
+        barrier.wait()
+        with log.configure("off"):
+            pass
+
+    root = logging.getLogger("cta")
+    before = (root.level, root.propagate, list(root.handlers))
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with futures.ThreadPoolExecutor(8) as pool:
+            for _ in range(100):
+                list(pool.map(open_and_close, range(8)))
+    finally:
+        sys.setswitchinterval(interval)
+    assert (root.level, root.propagate, root.handlers) == before
 
 
 def test_invalid_session_leaves_the_open_one_alone(
