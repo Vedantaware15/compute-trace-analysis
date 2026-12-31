@@ -110,7 +110,7 @@ def logged(
         )
         out_dir = arguments["out_dir"] if runs_program else None
         session = _open_session(options, out_dir)
-        with log.warnings_as_lines(log_text=not runs_program):
+        with output.warnings_as_lines(log_text=not runs_program):
             if session is None:
                 command(**arguments)
                 return
@@ -184,7 +184,7 @@ def _spec_from_environment() -> str | None:
     try:
         log.parse_levels(spec)
     except ValueError as exc:
-        output.print_warning(f"{_ENV_VAR} is ignored. {exc}")
+        output.print_warning("cli.env_ignored", f"{_ENV_VAR} is ignored. {exc}")
         return None
     return spec
 

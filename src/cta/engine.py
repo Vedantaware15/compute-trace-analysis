@@ -82,8 +82,9 @@ def ingest_group_tables(
         artifact: models.TraceArtifact,
         adapter: plugins.TraceAdapter,
     ) -> dict[str, pathlib.Path]:
-        with cache.label_warnings(labels.get((gid, tidx), "")):
-            return store.get_or_ingest(artifact, adapter)
+        return store.get_or_ingest(
+            artifact, adapter, warning_label=labels.get((gid, tidx), "")
+        )
 
     results_by_job: list[dict[str, pathlib.Path]]
     workers = min(len(resolved_jobs), max(1, os.cpu_count() or 1))

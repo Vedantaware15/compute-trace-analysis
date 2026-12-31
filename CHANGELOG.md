@@ -6,7 +6,7 @@
 
 - When the traces of two runs had the same file name and both lacked step markers, only one warning was printed. Each run now gets its own, which starts with the run's label in the report. This also applies to `cta.compare` in Python (#176).
 
-- `cta` printed a warning as two lines, with the path and source line of the CTA code that raised it. It is now one line, `warning: <text>`, and `--log-file` records it. Warnings from other packages look as before. In Python, CTA's warnings have the new class `cta.log.CtaWarning`, a kind of `RuntimeWarning`, so existing filters still work (#176).
+- `cta` printed a warning as two lines, with the path and source line of the CTA code that raised it. It is now one line, `warning: <text>`, and `--log-file` records it. Warnings from other packages look as before. The log file also gets the repeats that Python hides. In Python, CTA's warnings have the new class `cta.log.CtaWarning`, a kind of `RuntimeWarning`, so existing filters still work. Plugins raise one with `cta.log.warn` (#176).
 
 - There was no way to see what CTA did when a result was wrong, empty or slow. Every command now takes `-v` and `-vv` to show it on stderr, `--log-level` to choose the level per module, and `--log-file` to write it to a JSON lines file. `CTA_LOG` sets the level for every run. For now this shows the versions, the exit code, the time and any error; the steps in between will follow. `cta profile` needs `--` before a program with options of the same names, because CTA now takes them instead of stopping with an error (#176).
 

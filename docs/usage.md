@@ -130,7 +130,7 @@ CTA prints a warning, for example about a trace without step markers, as one lin
 jq -r 'select(.level == "warning") | .msg' run.jsonl
 ```
 
-The file can contain paths, file names and kernel names from your traces, so read it before you attach it to an issue. The arguments of a program that `cta profile` runs are not logged. An error or warning can contain them, so for that command the log only has its type.
+The file can contain paths, file names and kernel names from your traces, so read it before you attach it to an issue. The arguments of a program that `cta profile` runs are not logged. An error or warning can contain them, so for that command the log only has the type of an error and the event name of a warning.
 
 To log every run, set `CTA_LOG` to a level such as `info` or `info,ingest=debug`. `-v` and `--log-level` replace it.
 

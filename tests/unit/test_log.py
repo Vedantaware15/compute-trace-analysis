@@ -486,76 +486,76 @@ def test_unusable_home_directory_changes_nothing(
     )
 
 
-class _UnprintableWarning(log.CtaWarning):
-    def __str__(self) -> str:
-        raise RuntimeError("no text")
+@pytest.mark.parametrize(
+    ("msg", "args", "text"),
+    [
+        ("50% bad", (), "50% bad"),
+        ("%s: %d steps", ("50%.sqlite", 3), "50%.sqlite: 3 steps"),
+        ("%s", ("two\nlines \x1b[31m",), "two\\nlines \\x1b[31m"),
+        ("%s", (_Unprintable(),), "%s (the arguments do not fit)"),
+    ],
+)
+def test_warn_raises_its_message_as_one_line(
+    msg: str, args: tuple[object, ...], text: str
+) -> None:
+    with pytest.warns(log.CtaWarning) as caught:
+        log.warn("e", msg, *args)
+    assert [str(w.message) for w in caught] == [text]
 
 
-def test_only_warnings_of_cta_lose_their_source_line() -> None:
-    original = warnings.formatwarning
-    numpy_warning = ("divide by zero", RuntimeWarning, "/x/cta/dag.py", 3)
-    with pytest.raises(KeyError), log.warnings_as_lines():
-        assert warnings.formatwarning(*numpy_warning) == original(
-            *numpy_warning
-        )
-        for message, line in (
-            ("a.sqlite: 50% bad", "warning: a.sqlite: 50% bad\n"),
-            ("two\nlines \x1b[31m", "warning: two\\nlines \\x1b[31m\n"),
-            (_UnprintableWarning(), "warning: <_UnprintableWarning>\n"),
-        ):
-            assert (
-                warnings.formatwarning(message, log.CtaWarning, "/x/y.py", 3)
-                == line
-            )
-        raise KeyError("x")
-    assert warnings.formatwarning is original
-
-
-def test_every_warning_of_cta_has_its_own_class() -> None:
-    package = pathlib.Path(cta.__file__).parent
-    classes = [
-        ast.unparse(call.args[1])
-        for path in package.rglob("*.py")
-        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(call, ast.Call)
-        and ast.unparse(call.func) == "warnings.warn"
-    ]
-    assert classes
-    assert set(classes) == {"log.CtaWarning"}
-
-
-def test_shown_warnings_are_logged_only_in_the_file(
+def test_warn_is_logged_even_if_python_hides_or_raises_it(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "run.jsonl"
-    with log.configure("debug", file=path), log.warnings_as_lines():
-        warnings.formatwarning("50% bad", log.CtaWarning, "/x/cache.py", 3)
-        warnings.formatwarning("old", FutureWarning, "/x/numpy.py", 4)
-        log.record_warning("an option")
-    records = _records(path)
-    assert {r["event"] for r in records} == {"warning.shown"}
-    assert {r["level"] for r in records} == {"warning"}
-    assert [(r["msg"], r["data"]) for r in records] == [
-        ("50% bad", {"category": "CtaWarning", "origin": "cache.py:3"}),
-        ("old", {"category": "FutureWarning", "origin": "numpy.py:4"}),
-        ("an option", {}),
-    ]
+    with log.configure("debug", file=path), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with log.fields(group="a"):
+            for _ in range(2):
+                log.warn("slice.empty", "%s is empty", "t.json", rows=0)
+        warnings.simplefilter("error")
+        with pytest.raises(log.CtaWarning, match="last one"):
+            log.warn("slice.empty", "last one")
+    assert [
+        (r["event"], r["level"], r["msg"], r["data"]) for r in _records(path)
+    ] == [
+        ("slice.empty", "warning", "t.json is empty", {"group": "a", "rows": 0})
+    ] * 2 + [("slice.empty", "warning", "last one", {})]
+    assert {r["src"].split(":")[0] for r in _records(path)} == {"test_log"}
     assert capsys.readouterr().err == ""
 
 
-def test_text_of_a_warning_can_be_kept_out_of_the_log(
-    tmp_path: pathlib.Path,
+def test_warn_leaves_the_log_of_an_application_alone(
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    path = tmp_path / "run.jsonl"
-    with (
-        log.configure("off", file=path),
-        log.warnings_as_lines(log_text=False),
-    ):
-        line = warnings.formatwarning("--x=1", log.CtaWarning, "/x/y.py", 3)
-    assert line == "warning: --x=1\n"
-    (record,) = _records(path)
-    assert record["msg"] == "CtaWarning"
-    assert record["data"]["origin"] == "y.py:3"
+    with pytest.warns(log.CtaWarning):
+        log.warn("e", "text")
+    _logger.warning("e", "a record")
+    assert caplog.messages == ["a record"]
+
+
+def test_warn_names_the_requested_caller() -> None:
+    def inner(stacklevel: int) -> None:
+        log.warn("e", "text", stacklevel=stacklevel)
+
+    with pytest.warns(log.CtaWarning) as caught:
+        inner(1)
+        inner(2)
+    first_line = inner.__code__.co_firstlineno
+    assert {w.filename for w in caught} == {__file__}
+    assert [w.lineno - first_line for w in caught] == [1, 5]
+
+
+def test_cta_warns_only_through_log_warn() -> None:
+    package = pathlib.Path(cta.__file__).parent
+    files = [
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func)
+        in ("warnings.warn", "warnings.warn_explicit")
+    ]
+    assert files == ["log.py"]
 
 
 def test_log_file_is_private_and_appended_to(tmp_path: pathlib.Path) -> None:

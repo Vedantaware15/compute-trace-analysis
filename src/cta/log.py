@@ -365,52 +365,35 @@ def fields(**values: object) -> Iterator[None]:
         _fields.set(outer)
 
 
-@contextlib.contextmanager
-def warnings_as_lines(*, log_text: bool = True) -> Iterator[None]:
-    """Prints a :class:`CtaWarning` as one line and logs every warning.
+def warn(
+    event: str,
+    msg: str,
+    /,
+    *args: object,
+    stacklevel: int = 1,
+    **fields: object,
+) -> None:
+    """Raises a :class:`CtaWarning` and logs it if a session is open.
 
-    Python normally adds the source line that warned, which says nothing
-    about the trace. Warnings from other packages keep that form. It is still
-    Python that decides which warnings are printed. This changes
-    :mod:`warnings` for the whole process, so it is meant for a command line.
+    Python decides whether the user sees it: it shows a text once and applies
+    the user's filters. The log file gets it every time. ``-v`` does not print
+    the record, because the warning is on stderr already. For the same reason
+    nothing is logged without a session: an application that wants CTA's
+    warnings in its own log calls :func:`logging.captureWarnings`.
 
     Args:
-        log_text: Whether the log gets the text of a warning, or only its
-            class and where it was raised.
-
-    Yields:
-        Nothing.
+        event: Name of the event.
+        msg: The message, with ``%`` placeholders for ``args``.
+        *args: Arguments of the message.
+        stacklevel: Which caller Python names as the source, as in
+            :func:`warnings.warn`.
+        **fields: Fields of the record.
     """
-    outer = warnings.formatwarning
-
-    def format_and_log(
-        message: Warning | str,
-        category: type[Warning],
-        filename: str,
-        lineno: int,
-        line: str | None = None,
-    ) -> str:
-        text = str(_clean(message))
-        record_warning(
-            text if log_text else category.__name__,
-            category=category.__name__,
-            origin=f"{os.path.basename(filename)}:{lineno}",
-        )
-        if not issubclass(category, CtaWarning):
-            return outer(message, category, filename, lineno, line)
-        return f"warning: {_one_line(text)}\n"
-
-    warnings.formatwarning = format_and_log
-    try:
-        yield
-    finally:
-        warnings.formatwarning = outer
-
-
-def record_warning(message: object, **fields: object) -> None:
-    """Logs a warning that is already on stderr, so only the file gets it."""
-    get_logger(_WARNINGS)._emit(
-        logging.WARNING, "warning.shown", "%s", (message,), fields
+    if _session is not None:
+        get_logger(_WARNINGS)._emit(logging.WARNING, event, msg, args, fields)
+    record = logging.LogRecord("", logging.WARNING, "", 0, msg, args, None)
+    warnings.warn(
+        _one_line(_message(record)), CtaWarning, stacklevel=stacklevel + 1
     )
 
 

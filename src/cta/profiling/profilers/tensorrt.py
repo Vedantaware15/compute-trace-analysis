@@ -7,7 +7,6 @@ import os
 import pathlib
 import shutil
 import subprocess
-import warnings
 
 import orjson
 
@@ -212,11 +211,14 @@ class TensorRTProfiler:
             ext_path = pathlib.Path(raw_path).resolve()
             stamp = _file_stamp(ext_path)
             if stamp is not None and stamp == stamp_before:
-                warnings.warn(
-                    f"trtexec did not write {flag}={ext_path}. The file there "
+                log.warn(
+                    "trtexec.stale_export",
+                    "trtexec did not write %s=%s. The file there "
                     "is older than this run, so it was ignored.",
-                    log.CtaWarning,
+                    flag,
+                    ext_path,
                     stacklevel=2,
+                    flag=flag,
                 )
             elif stamp is not None and ext_path not in candidates:
                 candidates[ext_path] = ext_path
@@ -253,11 +255,11 @@ class TensorRTProfiler:
             "--exportTimes" in user_exports
         )
         if wants_times and "steps" not in merged:
-            warnings.warn(
+            log.warn(
+                "trtexec.no_times",
                 "trtexec exported no timings, so this bundle has no steps or "
                 "kernels. With a layer profile, TensorRT 10 and older write "
                 "--exportTimes only if --separateProfileRun is passed too.",
-                log.CtaWarning,
                 stacklevel=2,
             )
         return merged

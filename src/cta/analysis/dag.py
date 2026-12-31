@@ -6,7 +6,6 @@ from concurrent import futures
 import dataclasses
 import os
 import time
-import warnings
 
 import numpy as np
 import polars as pl
@@ -155,11 +154,15 @@ def _prepare_dag(
 def _warn_bad_durations(count: int, num_nodes: int) -> None:
     """Warns, at the caller of the public function, about bad durations."""
     if count:
-        warnings.warn(
-            f"{count} of {num_nodes} nodes have a null, negative or "
+        log.warn(
+            "dag.bad_durations",
+            "%d of %d nodes have a null, negative or "
             "non-finite duration_ns; critical-path results are approximate.",
-            log.CtaWarning,
+            count,
+            num_nodes,
             stacklevel=3,
+            count=count,
+            nodes=num_nodes,
         )
 
 
@@ -217,12 +220,15 @@ def solve_distributed_dag(nodes: pl.DataFrame, edges: pl.DataFrame) -> DagStats:
         np.ascontiguousarray(graph.edge_dst, dtype=np.uint32),
     )
     if solved["unordered"]:
-        warnings.warn(
-            f"Execution graph has a cycle ({solved['unordered']} of "
-            f"{num_nodes} nodes unordered); "
+        log.warn(
+            "dag.cycle",
+            "Execution graph has a cycle (%d of %d nodes unordered); "
             "critical-path results are approximate.",
-            log.CtaWarning,
+            solved["unordered"],
+            num_nodes,
             stacklevel=2,
+            unordered=solved["unordered"],
+            nodes=num_nodes,
         )
     return DagStats(
         num_nodes=num_nodes,

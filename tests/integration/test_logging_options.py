@@ -20,7 +20,10 @@ import pytest
 import typer
 from typer import testing
 
+import cta
+from cta import log
 from cta.cli import app as cli_app
+from cta.cli import output
 from tests._fixtures import kineto
 from tests._fixtures import nsys
 
@@ -392,9 +395,15 @@ def test_warning_text_of_a_profiling_run_is_not_logged(
         "import warnings\n"
         "from cta import log\n"
         "from cta.cli import app\n"
+        "from cta.cli import output\n"
+        "from cta.ingest import cache\n"
         "from cta.profiling import runner\n"
         "def profile_command(*args, **kwargs):\n"
-        "    warnings.warn('--exportTimes=canary', log.CtaWarning)\n"
+        "    with log.fields(program='canary'):\n"
+        "        log.warn('site', '--x=%s', 'canary', path='canary')\n"
+        "    cache.warn('canary in a trace')\n"
+        "    output.print_warning('option', 'canary in an option')\n"
+        "    warnings.warn('canary elsewhere', FutureWarning)\n"
         "    raise ValueError('no output')\n"
         "runner.profile_command = profile_command\n"
         "app.main()\n"
@@ -407,9 +416,33 @@ def test_warning_text_of_a_profiling_run_is_not_logged(
         text=True,
         timeout=120,
     )
-    assert "warning: --exportTimes=canary\n" in result.stderr
-    assert _events(path).count("warning.shown") == 1
+    assert "warning: --x=canary\n" in result.stderr
+    assert result.stderr.count("canary") >= 4
+    logged = [json.loads(line) for line in _lines(path)]
+    warned = [r for r in logged if r["level"] == "warning"]
+    assert [r["event"] for r in warned] == [
+        "site",
+        "ingest.warning",
+        "option",
+        "warning.shown",
+    ]
+    assert warned[-1]["data"] == {
+        "category": "FutureWarning",
+        "origin": "<string>:12",
+    }
     assert "canary" not in path.read_text()
+
+
+def test_only_a_profiling_run_hides_the_text_of_warnings(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = tmp_path / "run.jsonl"
+    with log.configure("off", file=path):
+        for log_text in (False, True):
+            with output.warnings_as_lines(log_text=log_text):
+                output.print_warning("option", "a text")
+    logged = [json.loads(line)["msg"] for line in _lines(path)]
+    assert logged == ["the text is not logged", "a text"]
 
 
 def test_profiled_program_keeps_its_own_flags(tmp_path: pathlib.Path) -> None:
@@ -470,7 +503,30 @@ def test_traces_with_the_same_file_name_each_show_their_warning(
             "warning: t_0: t.sqlite: no NVTX step markers",
             "warning: t_1: t.sqlite: no NVTX step markers",
         ]
-    assert _events(log_file).count("warning.shown") == 4
+    assert _events(log_file).count("ingest.warning") == 4
+
+
+def test_log_file_of_a_python_session_gets_every_warning(
+    tmp_path: pathlib.Path,
+) -> None:
+    paths = [
+        _write_trace_without_steps(tmp_path / name / "t.sqlite")
+        for name in ("a", "b")
+    ]
+    log_file = tmp_path / "run.jsonl"
+    with log.configure("off", file=log_file):
+        for _ in range(2):
+            with pytest.warns(log.CtaWarning) as caught:
+                cta.compare(*paths, cache_dir=tmp_path / "cache")
+            assert len(caught) == 2
+    logged = [json.loads(line) for line in _lines(log_file)]
+    messages = [r["msg"] for r in logged if r["event"] == "ingest.warning"]
+    assert sorted(text.split(" (e.g.")[0] for text in messages) == [
+        "t_0: t.sqlite: no NVTX step markers",
+        "t_0: t.sqlite: no NVTX step markers",
+        "t_1: t.sqlite: no NVTX step markers",
+        "t_1: t.sqlite: no NVTX step markers",
+    ]
 
 
 def test_verbose_does_not_print_a_warning_twice(
@@ -502,6 +558,7 @@ def test_python_still_decides_about_warnings(
 
 
 def test_numpy_warning_keeps_its_source_line(tmp_path: pathlib.Path) -> None:
+    log_file = tmp_path / "run.jsonl"
     code = (
         "import numpy as np\n"
         "from cta.cli import app\n"
@@ -513,7 +570,8 @@ def test_numpy_warning_keeps_its_source_line(tmp_path: pathlib.Path) -> None:
         "app.main()\n"
     )
     result = subprocess.run(
-        [sys.executable, "-c", code, "cache", "status"],
+        [sys.executable, "-c", code, "cache", "status"]
+        + ["--log-file", str(log_file)],
         capture_output=True,
         text=True,
         timeout=120,
@@ -521,6 +579,17 @@ def test_numpy_warning_keeps_its_source_line(tmp_path: pathlib.Path) -> None:
     )
     assert result.returncode == 0
     assert "<string>:5: RuntimeWarning: divide by zero" in result.stderr
+    (warned,) = [
+        json.loads(line)
+        for line in _lines(log_file)
+        if '"level":"warning"' in line
+    ]
+    assert warned["event"] == "warning.shown"
+    assert "divide by zero" in warned["msg"]
+    assert warned["data"] == {
+        "category": "RuntimeWarning",
+        "origin": "<string>:5",
+    }
 
 
 def test_warning_about_an_option_is_one_logged_line(
@@ -541,4 +610,6 @@ def test_warning_about_an_option_is_one_logged_line(
     message = "Positional traces are ignored when --manifest is given."
     assert result.stderr == f"warning: {message}\n"
     logged = [json.loads(line) for line in _lines(log_file)]
-    assert [r["msg"] for r in logged if r["level"] == "warning"] == [message]
+    assert [
+        (r["event"], r["msg"]) for r in logged if r["level"] == "warning"
+    ] == [("cli.traces_ignored", message)]

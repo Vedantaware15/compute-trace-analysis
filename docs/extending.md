@@ -42,6 +42,7 @@ def read_events(path):
 The first argument is the name of the event. Keep it the same when you reword the message, because tests and scripts match on it. `debug`, `info` and `warning` log one record. `span` and `debug_span` also log how long their block took.
 
 - `_log.warning` is only printed with `-v`. To always warn about a trace, call `cta.ingest.cache.warn` with a text that names the file. CTA repeats it when the tables come from the cache.
+- For any other warning, call `log.warn("my_format.clamped", "%d negative durations became 0", count)`. It raises a `cta.log.CtaWarning`, which `cta` prints as one line, and writes it to the log if a session is open.
 - Log once per file or table, with counts. A call for every event slows a trace down.
 - Pass names from a trace as arguments or fields, never inside the message text.
 - Don't log command lines, environment variables or host names. People attach logs to public issues.
@@ -55,4 +56,4 @@ with log.configure("info,ext.my_package=debug", file="run.jsonl"):
     cta.analyze("trace.my")
 ```
 
-This prints them on stderr and appends all of them to `run.jsonl`, one JSON object per line. The file can contain paths and names from your traces. An application that sets up `logging` itself gets the records from the `cta` logger without a session.
+This prints them on stderr and appends all of them to `run.jsonl`, one JSON object per line. The file can contain paths and names from your traces. An application that sets up `logging` itself gets the records from the `cta` logger without a session. It gets CTA's warnings through `logging.captureWarnings(True)`.

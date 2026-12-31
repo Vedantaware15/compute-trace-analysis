@@ -19,7 +19,6 @@ import shutil
 import tempfile
 import threading
 from typing import Any
-import warnings
 
 import orjson
 import polars as pl
@@ -149,26 +148,6 @@ _WARNING_LABEL: contextvars.ContextVar[str] = contextvars.ContextVar(
 )
 
 
-@contextlib.contextmanager
-def label_warnings(label: str) -> Iterator[None]:
-    """Puts a label in front of the warnings about a trace.
-
-    Python prints a text only once. Without a label, two traces with the same
-    file name would share one warning.
-
-    Args:
-        label: The label, or an empty string for none.
-
-    Yields:
-        Nothing.
-    """
-    token = _WARNING_LABEL.set(label)
-    try:
-        yield
-    finally:
-        _WARNING_LABEL.reset(token)
-
-
 def warn(message: str) -> None:
     """Issues a ``cta.log.CtaWarning`` about a trace.
 
@@ -183,7 +162,7 @@ def warn(message: str) -> None:
         recorded.append(message)
     label = _WARNING_LABEL.get()
     text = f"{label}: {message}" if label else message
-    warnings.warn(text, log.CtaWarning, stacklevel=1)
+    log.warn("ingest.warning", "%s", text)
 
 
 def compute_artifact_digest(
@@ -254,7 +233,11 @@ class CacheStore:
         return self.root / digest[:2] / digest
 
     def get_or_ingest(
-        self, artifact: models.TraceArtifact, adapter: plugins.TraceAdapter
+        self,
+        artifact: models.TraceArtifact,
+        adapter: plugins.TraceAdapter,
+        *,
+        warning_label: str = "",
     ) -> dict[str, pathlib.Path]:
         """Returns the artifact's cached tables, ingesting them on a miss.
 
@@ -262,7 +245,26 @@ class CacheStore:
         entry. Its tables are then moved into the entry one by one and
         ``_meta.json`` is written last, so another process sharing the cache
         never sees an entry whose tables are incomplete.
+
+        Args:
+            artifact: The trace files.
+            adapter: The adapter that reads them.
+            warning_label: Text to put in front of the warnings about this
+                trace. Python shows a text only once, so without it two
+                traces with the same file name share one warning.
+
+        Returns:
+            The path of each table's Parquet file.
         """
+        token = _WARNING_LABEL.set(warning_label)
+        try:
+            return self._get_or_ingest(artifact, adapter)
+        finally:
+            _WARNING_LABEL.reset(token)
+
+    def _get_or_ingest(
+        self, artifact: models.TraceArtifact, adapter: plugins.TraceAdapter
+    ) -> dict[str, pathlib.Path]:
         digest = artifact.digest or compute_artifact_digest(
             artifact, adapter.version, _referenced_paths(adapter, artifact)
         )

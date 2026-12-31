@@ -205,7 +205,8 @@ def compare_command(
         if manifest is not None:
             if traces:
                 output.print_warning(
-                    "Positional traces are ignored when --manifest is given."
+                    "cli.traces_ignored",
+                    "Positional traces are ignored when --manifest is given.",
                 )
             groups, config = ingest_manifest.load_manifest(
                 manifest, cost_options=cost_options
@@ -266,7 +267,9 @@ def compare_command(
 
     used = report.config
     if used is not None and used.cost is not None and not used.gates:
-        output.print_warning("The cost options have no effect without a gate.")
+        output.print_warning(
+            "cost.no_gate", "The cost options have no effect without a gate."
+        )
     if report.violations:
         raise typer.Exit(code=2)
 

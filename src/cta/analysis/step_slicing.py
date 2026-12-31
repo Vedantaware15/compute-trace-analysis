@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
-import warnings
 
 import numpy as np
 import polars as pl
@@ -177,12 +176,15 @@ def _slice_steps_and_kernels_impl(
     steps_on_longest_rank = int(steps["_i"].to_numpy().max())
     warmup_steps = max(config.warmup_steps, 0)
     if steps_on_longest_rank <= warmup_steps:
-        warnings.warn(
-            f"--warmup-steps={config.warmup_steps} but a rank has at most "
-            f"{steps_on_longest_rank} step(s) "
+        log.warn(
+            "slice.warmup_ignored",
+            "--warmup-steps=%d but a rank has at most %d step(s) "
             "(no NVTX step markers?); nothing was skipped.",
-            log.CtaWarning,
+            config.warmup_steps,
+            steps_on_longest_rank,
             stacklevel=3,
+            warmup_steps=config.warmup_steps,
+            steps_on_longest_rank=steps_on_longest_rank,
         )
         warmup_steps = 0
     is_kept = pl.col("_i") > warmup_steps
