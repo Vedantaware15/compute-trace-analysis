@@ -378,7 +378,29 @@ def compare_entity_tables(
         One row per entity: ``key_column``, one value column per group label
         and the columns above. Only a ``key_column`` column when there is
         nothing to compare.
+
+    Raises:
+        ValueError: Two output columns would get the same name.
     """
+    count_labels = [
+        f"{label}_count"
+        for label, entities in zip(group_labels, group_tables, strict=True)
+        if count_column and count_column in entities.columns
+    ]
+    output_columns = [key_column, *group_labels, *count_labels]
+    if len(group_labels) == 2:
+        output_columns += ["delta", "delta_pct", "speedup"]
+    elif len(group_labels) == 1:
+        output_columns.append("share_pct")
+    clashes = sorted(
+        {name for name in output_columns if output_columns.count(name) > 1}
+    )
+    if clashes:
+        raise ValueError(
+            f"Group labels {group_labels} give ambiguous entity columns "
+            f"{clashes}; give the groups other labels."
+        )
+
     merged: pl.DataFrame | None = None
     for label, entities in zip(group_labels, group_tables, strict=True):
         columns = [pl.col(key_column), pl.col(value_column).alias(label)]
@@ -403,12 +425,7 @@ def compare_entity_tables(
         return pl.DataFrame({key_column: []})
 
     fill_nulls = [pl.col(label).fill_null(0.0) for label in group_labels]
-    if count_column:
-        fill_nulls.extend(
-            pl.col(f"{label}_count").fill_null(0)
-            for label in group_labels
-            if f"{label}_count" in merged.columns
-        )
+    fill_nulls.extend(pl.col(label).fill_null(0) for label in count_labels)
     merged = merged.with_columns(fill_nulls).sort(key_column)
 
     if len(group_labels) == 2:
