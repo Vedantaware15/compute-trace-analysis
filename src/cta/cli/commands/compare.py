@@ -7,8 +7,11 @@ from typing import Annotated
 
 import typer
 
+from cta import log
 from cta.cli import options
 from cta.cli import output
+
+_log = log.get_logger(__name__)
 
 
 def compare_command(
@@ -226,9 +229,15 @@ def compare_command(
                 or None,
                 "cache_dir": cache_dir,
             }
-            for field_name, value in overrides.items():
-                if value is not None:
-                    setattr(config, field_name, value)
+            given = {k: v for k, v in overrides.items() if v is not None}
+            for field_name, value in given.items():
+                setattr(config, field_name, value)
+            if given:
+                _log.info(
+                    "config.overridden",
+                    "the command line replaces options of the manifest",
+                    options=list(given),
+                )
             config.gates.update(gates)
             config.allow_missing_gates = (
                 config.allow_missing_gates or allow_missing_gates

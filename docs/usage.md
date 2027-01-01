@@ -118,19 +118,33 @@ cta compare a b --log-file run.jsonl             # every detail, in a file
 
 These options work with every command, before or after its name. The output on stdout stays the same, so `--format json` can still be piped.
 
-`--log-file` adds to the file if it is already a CTA log, and refuses any other file. Each line is a JSON object with an `event` name:
+With `-v`, a comparison of two traces takes 10 to 15 lines. Some of them, without the time at the start:
+
+```
+INFO    ingest.discovery: found traces source=a label=a files={"kineto":4} world_size={"kineto":4}
+INFO    ingest.cache: not read from the cache group=a trial=0 format=kineto reason="the files or their modification times have changed" entry=f6361b37
+INFO    ingest.cache: ingest of 4 file(s) group=a trial=0 format=kineto entry=f6361b37 rows={"kernels":5632,"steps":12} dur_ms=412.6
+INFO    engine: 4 aspect(s) to run, 10 not selected=["latency","kernels","overlap","network"]
+WARNING engine: gates not checked, because no aspect reports them metrics=["p99_latency_ms"]
+```
+
+A `WARNING` is something that probably makes the result differ from what you wanted, such as a gate that was not checked, or the same trace given twice.
+
+`--log-file` adds to the file if it is already a CTA log, and refuses any other file. Each line is a JSON object. In a script, use the `event` name and the fields in `data`, because the text in `msg` can change:
 
 ```bash
-jq -r 'select(.event == "run.end") | .msg' run.jsonl
+jq -r 'select(.event == "cache.miss") | [.data.group, .data.reason] | @tsv' run.jsonl  # why a trace was read again
+jq 'select(.event == "aspects.skipped") | .data.reasons' run.jsonl  # why an aspect did not run
+jq -r 'select(.event == "aspect.run") | [.data.dur_ms, .data.aspect] | @tsv' run.jsonl | sort -n  # the time of each aspect
 ```
 
 CTA prints a warning, for example about a trace without step markers, as one line on stderr, also without these options. The log file gets it too:
 
 ```bash
-jq -r 'select(.level == "warning") | .msg' run.jsonl
+jq -c 'select(.level == "warning") | [.msg, .data]' run.jsonl
 ```
 
-The file can contain paths, file names and kernel names from your traces, so read it before you attach it to an issue. The arguments of a program that `cta profile` runs are not logged. An error or warning can contain them, so for that command the log only has the type of an error and the event name of a warning.
+The file can contain paths, file names and kernel names from your traces, so read it before you attach it to an issue. PyTorch, for example, puts the host name in the name of a Kineto trace. The arguments of a program that `cta profile` runs are not logged. An error or warning can contain them, so for that command the log only has the type of an error and the event name of a warning.
 
 To log every run, set `CTA_LOG` to a level such as `info` or `info,ingest=debug`. `-v` and `--log-level` replace it.
 

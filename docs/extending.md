@@ -47,6 +47,7 @@ The first argument is the name of the event. Keep it the same when you reword th
 - Pass names from a trace as arguments or fields, never inside the message text.
 - Don't log command lines, environment variables or host names. People attach logs to public issues.
 - Don't `yield` inside a span or `log.fields`. The records of the caller would get the wrong span or fields.
+- CTA adds `group`, `trial` and `format` to what an adapter logs during an analysis, and `aspect` to what an aspect logs.
 - In a thread pool, submit jobs with `contextvars.copy_context().run` to keep the fields of `log.fields`.
 
 A plugin module `my_package.my_format` logs as `cta.ext.my_package.my_format`. Its records are part of what `-v` shows, and `--log-level off,ext.my_package=debug` shows only yours. In a notebook:

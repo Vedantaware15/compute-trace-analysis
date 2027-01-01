@@ -25,6 +25,7 @@ from cta.export import markdown
 from cta.export import terminal
 from cta.ingest import cache
 from cta.ingest import discovery
+from tests._fixtures import logs
 
 
 @cta.register_adapter("mock_trace", version="1.0")
@@ -894,7 +895,10 @@ def test_gate_without_a_change_raises_unless_allowed(
 
     with pytest.raises(ValueError, match="without a change to check"):
         compare(allow_missing_gates=False)
-    assert compare(allow_missing_gates=True).violations == []
+    with logs.recorded() as records:
+        assert compare(allow_missing_gates=True).violations == []
+    (detail,) = records.data("gates.unchecked")["details"]
+    assert detail.startswith("'table_ms' (mock_table)")
 
 
 def test_exports_hide_direction_column_but_keep_it_in_data(

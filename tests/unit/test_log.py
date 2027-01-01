@@ -736,3 +736,35 @@ def test_processes_can_share_a_log_file(tmp_path: pathlib.Path) -> None:
     records = _records(path)
     assert len(records) == 400
     assert len({record["pid"] for record in records}) == 4
+
+
+def _log_calls(tree: ast.AST) -> Iterator[ast.Call]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            owner = ast.unparse(node.func.value)
+            if owner.endswith(("_log", "_logger")) or owner == "log":
+                yield node
+
+
+def test_log_calls_in_cta_follow_the_rules() -> None:
+    package = pathlib.Path(cta.__file__).parent
+    found = 0
+    for path in set(package.rglob("*.py")) - {package / "log.py"}:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for call in _log_calls(tree):
+            found += 1
+            where = f"{path.name}:{call.lineno}"
+            for argument in call.args:
+                assert not isinstance(argument, ast.JoinedStr), where
+        for block in ast.walk(tree):
+            if isinstance(block, ast.With) and any(
+                isinstance(item.context_expr, ast.Call)
+                and ast.unparse(item.context_expr.func).endswith(
+                    (".span", ".debug_span", "log.fields")
+                )
+                for item in block.items
+            ):
+                inside = [type(n) for s in block.body for n in ast.walk(s)]
+                assert ast.Yield not in inside, f"{path.name}:{block.lineno}"
+                assert ast.YieldFrom not in inside, path.name
+    assert found > 30

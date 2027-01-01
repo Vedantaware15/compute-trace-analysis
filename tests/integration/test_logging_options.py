@@ -25,6 +25,7 @@ from cta import log
 from cta.cli import app as cli_app
 from cta.cli import output
 from tests._fixtures import kineto
+from tests._fixtures import logs
 from tests._fixtures import nsys
 
 _runner = testing.CliRunner()
@@ -290,7 +291,10 @@ def test_json_output_is_the_same_with_logging(
         del report["created_at"]
     assert reports[0] == reports[1] == reports[2]
     assert len(verbose.stderr.splitlines()) >= 2
-    assert _events(path) == ["run.start", "run.end"] * 2
+    events = _events(path)
+    second = events.index("run.start", 1)
+    assert set(events[:second]) == set(events[second:])
+    assert events[second - 1] == events[-1] == "run.end"
 
 
 def test_failed_gate_exits_with_2_with_and_without_logging(
@@ -333,7 +337,9 @@ def test_closed_stderr_does_not_change_the_result(
     )
     assert result.returncode == 0
     assert json.loads(result.stdout)
-    assert _events(path) == ["run.start", "run.end"]
+    events = _events(path)
+    assert {"cache.key", "analysis.run"} < set(events)
+    assert (events[0], events[-1]) == ("run.start", "run.end")
 
 
 def test_records_stay_on_one_line_in_a_narrow_plain_terminal(
@@ -362,8 +368,7 @@ def test_log_file_holds_the_traceback_of_an_error(
         ["analyze", str(tmp_path / "none"), "--log-file", str(path)],
     )
     assert result.exit_code == 2
-    error = json.loads(_lines(path)[1])
-    assert error["event"] == "run.error"
+    (error,) = logs.read(path).of("run.error")
     assert "FileNotFoundError: Trace path does not exist" in error["exc"]
 
 
@@ -558,8 +563,11 @@ def test_verbose_does_not_print_a_warning_twice(
     result = _run(
         "analyze", trace, "-vv", "--cache-dir", str(tmp_path / "cache")
     )
+    is_record = re.compile(r"\d\d:\d\d:\d\d\.\d{3} ")
+    lines = result.stderr.splitlines()
+    (warning,) = [line for line in lines if not is_record.match(line)]
+    assert warning.startswith("warning: t.sqlite: no NVTX step markers")
     assert result.stderr.count("no NVTX step markers") == 1
-    assert result.stderr.count("\n") == 3
 
 
 @pytest.mark.parametrize(("action", "exit_code"), [("ignore", 0), ("error", 1)])
@@ -650,3 +658,52 @@ def test_warning_about_an_option_is_one_logged_line(
     assert [
         (r["event"], r["msg"]) for r in logged if r["level"] == "warning"
     ] == [("cli.traces_ignored", message)]
+
+
+@pytest.mark.parametrize("state", ["cold", "warm"])
+def test_verbose_comparison_is_short_and_names_no_folder(
+    state: str, tmp_path: pathlib.Path
+) -> None:
+    paths = [tmp_path / "secret_folder" / name for name in ("a", "b")]
+    for path in paths:
+        for rank in range(4):
+            (path / f"node{rank}").mkdir(parents=True)
+            kineto.write_trace(path / f"node{rank}" / f"t.rank{rank}.json")
+    command = ["compare", *map(str, paths), "-v", "--cache-dir"]
+    command += [str(tmp_path / "cache"), "--gate", "mean_step_ms:+5%"]
+    runs = [_runner.invoke(cli_app.app, command)]
+    if state == "warm":
+        runs.append(_runner.invoke(cli_app.app, command))
+    assert [run.exit_code for run in runs] == [0] * len(runs)
+    lines = runs[-1].stderr.splitlines()
+    assert 8 <= len(lines) <= 20
+    assert "secret_folder" not in runs[-1].stderr
+    assert sum("read from the cache" in line for line in lines) == 2
+
+
+def test_command_line_options_that_replace_the_manifest_are_logged(
+    traces: list[str], tmp_path: pathlib.Path
+) -> None:
+    manifest = tmp_path / "sweep.yaml"
+    manifest.write_text(
+        f"groups: [{{path: {traces[0]}}}, {{path: {traces[1]}}}]\n"
+        "config: {warmup_steps: 1, max_steps: }"
+    )
+    path = tmp_path / "run.jsonl"
+    result = _runner.invoke(
+        cli_app.app,
+        ["compare", "--manifest", str(manifest), "--warmup-steps", "2"]
+        + [*traces[2:], "--log-file", str(path)],
+    )
+    assert result.exit_code == 0, result.exception
+    records = logs.read(path)
+    assert records.data("manifest.loaded") == {
+        "name": "sweep.yaml",
+        "groups": ["group_0", "group_1"],
+        "options": ["warmup_steps"],
+        "without_value": ["max_steps"],
+    }
+    assert records.data("config.overridden") == {
+        "options": ["warmup_steps", "cache_dir"]
+    }
+    assert records.data("config.resolved")["warmup_steps"] == 2

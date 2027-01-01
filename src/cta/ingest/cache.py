@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable, Iterator
 import contextlib
 import contextvars
 import hashlib
+import logging
 import os
 import pathlib
 import shutil
@@ -26,6 +27,8 @@ import polars as pl
 from cta import log
 from cta import models
 from cta import plugins
+
+_log = log.get_logger(__name__)
 
 _FULL_HASH_LIMIT = 4 * 1024 * 1024  # 4 MiB
 _INTERIOR_SAMPLES = 14
@@ -60,7 +63,11 @@ class TableSession:
             hit = self._tables.get(key)
         if hit is not None:
             return hit
-        df = pl.read_parquet(key, glob=False)
+        with _log.debug_span(
+            "table.read", "table %s", key.stem, entry=key.parent.name[:8]
+        ) as span:
+            df = pl.read_parquet(key, glob=False)
+            span.set(rows=df.height)
         with self._lock:
             return self._tables.setdefault(key, df)
 
@@ -211,6 +218,10 @@ def _hash_file(hasher: hashlib.blake2b, path: pathlib.Path) -> None:
         hasher.update(fh.read(_SAMPLE_CHUNK))
 
 
+# When an entry was written, and its metadata.
+_Written = tuple[int, dict[str, Any]]
+
+
 class CacheStore:
     """A directory of ingested trace tables, keyed by artifact digest."""
 
@@ -219,6 +230,8 @@ class CacheStore:
         self.root = root
         self._locks_guard = threading.Lock()
         self._digest_locks: dict[str, threading.Lock] = {}
+        self._entries_lock = threading.Lock()
+        self._entries: dict[tuple[str, ...], list[_Written]] | None = None
 
     def _lock_for(self, digest: str) -> threading.Lock:
         with self._locks_guard:
@@ -258,25 +271,53 @@ class CacheStore:
         """
         token = _WARNING_LABEL.set(warning_label)
         try:
-            return self._get_or_ingest(artifact, adapter)
+            with log.fields(format=artifact.format):
+                return self._get_or_ingest(artifact, adapter)
         finally:
             _WARNING_LABEL.reset(token)
 
     def _get_or_ingest(
         self, artifact: models.TraceArtifact, adapter: plugins.TraceAdapter
     ) -> dict[str, pathlib.Path]:
-        digest = artifact.digest or compute_artifact_digest(
-            artifact, adapter.version, _referenced_paths(adapter, artifact)
-        )
+        with _log.debug_span("cache.key", "cache key") as span:
+            referenced: list[pathlib.Path] = []
+            digest = artifact.digest
+            if not digest:
+                referenced = _referenced_paths(adapter, artifact)
+                digest = compute_artifact_digest(
+                    artifact, adapter.version, referenced
+                )
+            if _log.is_enabled(logging.DEBUG):
+                span.set(
+                    entry=digest[:8],
+                    digest=digest,
+                    adapter_version=adapter.version,
+                    world_size=artifact.world_size,
+                    files=_describe_files([*artifact.paths, *referenced]),
+                )
         with self._lock_for(digest):
             target_dir = self.entry_dir(digest)
-            entry = _read_entry(target_dir)
+            entry, problem = _read_entry(target_dir)
             if entry is not None:
                 cached_paths, messages = entry
+                if _log.is_enabled(logging.INFO):
+                    _log.info(
+                        "cache.hit",
+                        "read from the cache",
+                        entry=digest[:8],
+                        rows=_row_counts(cached_paths),
+                    )
                 for message in messages:
                     warn(message)
                 return cached_paths
 
+            if _log.is_enabled(logging.INFO):
+                _log.info(
+                    "cache.miss",
+                    "not read from the cache",
+                    reason=problem or self._why_new(artifact, adapter.version),
+                    entry=digest[:8],
+                )
             target_dir.parent.mkdir(parents=True, exist_ok=True)
             stage_dir = pathlib.Path(
                 tempfile.mkdtemp(
@@ -286,9 +327,22 @@ class CacheStore:
             recorded: list[str] = []
             token = _INGEST_WARNINGS.set(recorded)
             try:
-                ingested_paths = adapter.ingest(artifact, stage_dir)
-                entry = _read_entry(target_dir)
+                with _log.span(
+                    "ingest.read",
+                    "ingest of %d file(s)",
+                    len(artifact.paths),
+                    entry=digest[:8],
+                ) as span:
+                    ingested_paths = adapter.ingest(artifact, stage_dir)
+                    if _log.is_enabled(logging.INFO):
+                        span.set(rows=_row_counts(ingested_paths))
+                entry, _ = _read_entry(target_dir)
                 if entry is not None:
+                    _log.debug(
+                        "cache.race",
+                        "another process wrote the entry first; using that",
+                        entry=digest[:8],
+                    )
                     cached_paths, _ = entry
                     _rekey_session(ingested_paths, cached_paths)
                     return cached_paths
@@ -303,6 +357,37 @@ class CacheStore:
             finally:
                 _INGEST_WARNINGS.reset(token)
                 shutil.rmtree(stage_dir, ignore_errors=True)
+
+    def _why_new(self, artifact: models.TraceArtifact, version: str) -> str:
+        """Compares a trace that has no entry with the last one it had."""
+        if artifact.digest:
+            return "no entry for this digest"
+        with self._entries_lock:
+            if self._entries is None:
+                self._entries = _entries_by_files(self.root)
+        if not self._entries:
+            return "the cache folder is new or empty"
+        entries = self._entries.get(
+            (artifact.format, *sorted(map(str, artifact.paths)))
+        )
+        if not entries:
+            return "no entry for these files"
+        # Other versions of CTA can use the same cache.
+        _, meta = max(
+            entries,
+            key=lambda entry: (entry[1].get("version") == version, entry[0]),
+        )
+        if meta.get("version") != version:
+            return (
+                f"the adapter's version was {meta.get('version')} and is now "
+                f"{version}"
+            )
+        if meta.get("world_size") != artifact.world_size:
+            return (
+                f"the world size was {meta.get('world_size')} and is now "
+                f"{artifact.world_size}"
+            )
+        return "the files or their modification times have changed"
 
     def status(self) -> dict[str, int]:
         """Returns entry count and total byte size of the cache."""
@@ -321,6 +406,12 @@ class CacheStore:
         entry_count = self.status()["entries"]
         if self.root.exists():
             shutil.rmtree(self.root)
+        _log.debug(
+            "cache.clear",
+            "cleared the cache",
+            entries=entry_count,
+            folder=self.root.absolute(),
+        )
         return entry_count
 
 
@@ -333,13 +424,60 @@ def _referenced_paths(
     return list(referenced(artifact))
 
 
+def _describe_files(paths: Iterable[pathlib.Path]) -> list[dict[str, Any]]:
+    """Returns what the cache key depends on, apart from the content."""
+    files = []
+    for path in paths:
+        with contextlib.suppress(OSError):
+            stat = path.stat()
+            files.append(
+                {
+                    "name": path.name,
+                    "bytes": stat.st_size,
+                    "modified_ns": stat.st_mtime_ns,
+                }
+            )
+    return files
+
+
+def _row_counts(
+    table_paths: dict[str, pathlib.Path],
+) -> dict[str, int | None]:
+    """Returns the rows of each table, read from the Parquet footers."""
+    counts: dict[str, int | None] = {}
+    for name, path in table_paths.items():
+        try:
+            table = pl.scan_parquet(path, glob=False)
+            counts[name] = table.select(pl.len()).collect().item()
+        except (OSError, pl.exceptions.PolarsError):
+            counts[name] = None
+    return counts
+
+
+def _entries_by_files(
+    root: pathlib.Path,
+) -> dict[tuple[str, ...], list[_Written]]:
+    """Returns the metadata of all entries, by format and trace files."""
+    entries: dict[tuple[str, ...], list[_Written]] = {}
+    with contextlib.suppress(OSError):
+        for meta_path in root.glob("*/*/_meta.json"):
+            # A cache from someone else can hold anything.
+            with contextlib.suppress(ValueError, KeyError, TypeError, OSError):
+                meta = orjson.loads(meta_path.read_bytes())
+                key = (meta["format"], *sorted(meta["sources"]))
+                written = meta_path.stat().st_mtime_ns
+                entries.setdefault(key, []).append((written, meta))
+    return entries
+
+
 def _read_entry(
     target_dir: pathlib.Path,
-) -> tuple[dict[str, pathlib.Path], list[str]] | None:
-    """Returns the tables and warnings of an entry.
+) -> tuple[tuple[dict[str, pathlib.Path], list[str]] | None, str]:
+    """Returns the tables and warnings of an entry, or why it is unusable.
 
-    Returns None if the entry is incomplete or lists a file outside its own
-    folder, which CTA never writes but a cache from someone else can.
+    The entry is None if it is incomplete or lists a file outside its own
+    folder, which CTA never writes but a cache from someone else can. The
+    reason is empty if there is no entry at all.
     """
     meta_path = target_dir / "_meta.json"
     try:
@@ -349,15 +487,21 @@ def _read_entry(
             for name, file_name in meta["tables"].items()
         }
         messages = [str(message) for message in meta.get("warnings", [])]
-    except (ValueError, KeyError, AttributeError, TypeError, OSError):
-        return None
+    except FileNotFoundError:
+        return None, ""
+    except (ValueError, KeyError, AttributeError, TypeError, OSError) as exc:
+        return None, f"its entry can't be read ({type(exc).__name__})"
     entry_dir = target_dir.resolve()
-    if cached_paths and all(
-        path.is_file() and path.resolve().parent == entry_dir
-        for path in cached_paths.values()
-    ):
-        return cached_paths, messages
-    return None
+    unusable = [
+        name
+        for name, path in cached_paths.items()
+        if not path.is_file() or path.resolve().parent != entry_dir
+    ]
+    if unusable:
+        return None, f"its entry lacks the table(s) {', '.join(unusable)}"
+    if not cached_paths:
+        return None, "its entry has no tables"
+    return (cached_paths, messages), ""
 
 
 def _publish(

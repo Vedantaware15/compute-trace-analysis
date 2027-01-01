@@ -13,8 +13,11 @@ import yaml
 
 from cta import cost
 from cta import gating
+from cta import log
 from cta import models
 from cta.ingest import discovery
+
+_log = log.get_logger(__name__)
 
 
 def _as_list(value: Any, key: str) -> list[Any]:
@@ -272,5 +275,13 @@ def load_manifest(
         scope_depth=_optional_int(config_section, "scope_depth"),
         cache_dir=cache_dir,
         cost=cost_inputs,
+    )
+    _log.info(
+        "manifest.loaded",
+        "read the manifest",
+        name=manifest_path.name,
+        groups=[group.label for group in groups],
+        options=sorted(config_section),
+        without_value=sorted(set(options) - set(config_section)),
     )
     return tuple(groups), config

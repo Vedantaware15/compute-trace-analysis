@@ -12,8 +12,10 @@ import pytest
 
 from cta import log
 from cta import models
+from cta import plugins
 from cta.adapters import common
 from cta.ingest import cache
+from tests._fixtures import logs
 
 _DIGEST = "ab" * 16
 
@@ -394,3 +396,192 @@ def test_read_table_takes_the_path_literally(
     assert cache.read_table(path)["x"].to_list() == [1]
     with cache.table_session():
         assert cache.read_table(path)["x"].to_list() == [1]
+
+
+class _NewerAdapter(_WritingAdapter):
+    version = "1.1"
+
+
+def _trace(tmp_path: pathlib.Path) -> models.TraceArtifact:
+    path = tmp_path / "t.json"
+    path.write_text("content")
+    return models.TraceArtifact(format="fake", paths=(path,))
+
+
+def test_log_has_the_rows_of_a_trace_that_is_read_and_reused(
+    tmp_path: pathlib.Path,
+) -> None:
+    store = cache.CacheStore(tmp_path / "cache")
+    artifact = _trace(tmp_path)
+    with logs.recorded() as records:
+        store.get_or_ingest(artifact, _WritingAdapter())
+        store.get_or_ingest(artifact, _WritingAdapter())
+    main = [r["event"] for r in records if r["level"] == "info"]
+    assert main == ["cache.miss", "ingest.read", "cache.hit"]
+    ingested = records.data("ingest.read")
+    assert ingested["rows"] == records.data("cache.hit")["rows"] == {"demo": 2}
+    assert ingested["dur_ms"] > 0
+    entries = {r["data"]["entry"] for r in records if "entry" in r["data"]}
+    key = records.of("cache.key")[0]["data"]
+    assert entries == {key["digest"][:8]}
+    assert key["adapter_version"] == "1.0"
+    assert [(f["name"], f["bytes"]) for f in key["files"]] == [("t.json", 7)]
+    assert all(r["data"]["format"] == "fake" for r in records)
+
+
+def test_miss_says_what_has_changed(tmp_path: pathlib.Path) -> None:
+    artifact = _trace(tmp_path)
+    (path,) = artifact.paths
+    two_ranks = models.TraceArtifact(format="fake", paths=(path,), world_size=2)
+
+    def reason(
+        trace: models.TraceArtifact, adapter: plugins.TraceAdapter
+    ) -> str:
+        with logs.recorded() as records:
+            cache.CacheStore(tmp_path / "cache").get_or_ingest(trace, adapter)
+        return str(records.data("cache.miss")["reason"])
+
+    assert reason(artifact, _WritingAdapter()) == (
+        "the cache folder is new or empty"
+    )
+    other = tmp_path / "other.json"
+    other.write_text("content")
+    assert reason(
+        models.TraceArtifact(format="fake", paths=(other,)), _WritingAdapter()
+    ) == ("no entry for these files")
+    assert reason(artifact, _NewerAdapter()) == (
+        "the adapter's version was 1.0 and is now 1.1"
+    )
+    assert reason(two_ranks, _NewerAdapter()) == (
+        "the world size was 1 and is now 2"
+    )
+    path.write_text("other content")
+    assert reason(two_ranks, _NewerAdapter()) == (
+        "the files or their modification times have changed"
+    )
+    assert reason(artifact, _WritingAdapter()) == (
+        "the files or their modification times have changed"
+    )
+    assert reason(_artifact(), _WritingAdapter()) == "no entry for this digest"
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        ("no json", "its entry can't be read (JSONDecodeError)"),
+        ("[]", "its entry can't be read (TypeError)"),
+        ('{"tables": {}}', "its entry has no tables"),
+        (
+            '{"tables": {"demo": "gone.parquet"}}',
+            "its entry lacks the table(s) demo",
+        ),
+        (
+            '{"tables": {"demo": "../../../t.json"}}',
+            "its entry lacks the table(s) demo",
+        ),
+    ],
+)
+def test_miss_says_why_an_entry_is_not_used(
+    tmp_path: pathlib.Path, damage: str, reason: str
+) -> None:
+    store = cache.CacheStore(tmp_path / "cache")
+    artifact = _trace(tmp_path)
+    paths = store.get_or_ingest(artifact, _WritingAdapter())
+    (paths["demo"].parent / "_meta.json").write_text(damage)
+    with logs.recorded() as records:
+        store.get_or_ingest(artifact, _WritingAdapter())
+    assert records.data("cache.miss")["reason"] == reason
+
+
+def test_foreign_cache_entries_do_not_stop_a_logged_run(
+    tmp_path: pathlib.Path,
+) -> None:
+    contents = ["", "3", "[]", "{}", '{"format": "fake", "sources": 1}']
+    contents += [
+        '{"format": [], "sources": []}',
+        '{"format": {}, "sources": [1, "a"]}',
+    ]
+    for index, text in enumerate(contents):
+        folder = tmp_path / "cache" / "ab" / str(index)
+        folder.mkdir(parents=True)
+        (folder / "_meta.json").write_text(text)
+    store = cache.CacheStore(tmp_path / "cache")
+    with logs.recorded() as records:
+        store.get_or_ingest(_trace(tmp_path), _WritingAdapter())
+    assert records.data("cache.miss")["reason"] == (
+        "the cache folder is new or empty"
+    )
+
+
+def test_failed_ingest_is_logged_with_its_error(tmp_path: pathlib.Path) -> None:
+    with (
+        logs.recorded() as records,
+        pytest.raises(RuntimeError, match="ingest failed"),
+    ):
+        cache.CacheStore(tmp_path).get_or_ingest(_artifact(), _FailingAdapter())
+    assert records.data("ingest.read")["error"] == "RuntimeError"
+
+
+def test_damaged_table_is_logged_without_a_row_count(
+    tmp_path: pathlib.Path,
+) -> None:
+    store = cache.CacheStore(tmp_path)
+    paths = store.get_or_ingest(_artifact(), _WritingAdapter())
+    paths["demo"].write_bytes(b"no parquet")
+    with logs.recorded() as records:
+        assert store.get_or_ingest(_artifact(), _FailingAdapter()) == paths
+    assert records.data("cache.hit")["rows"] == {"demo": None}
+
+
+def test_lost_race_is_logged(tmp_path: pathlib.Path) -> None:
+    with logs.recorded() as records:
+        cache.CacheStore(tmp_path).get_or_ingest(
+            _artifact(), _RacingAdapter(cache.CacheStore(tmp_path))
+        )
+    assert len(records.of("cache.race")) == 1
+
+
+def test_details_are_not_collected_without_a_log(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object) -> None:
+        raise AssertionError("only the log needs this")
+
+    for name in ("_row_counts", "_entries_by_files", "_describe_files"):
+        monkeypatch.setattr(cache, name, fail)
+    store = cache.CacheStore(tmp_path / "cache")
+    for _ in range(2):
+        store.get_or_ingest(_trace(tmp_path), _WritingAdapter())
+
+
+def test_table_read_from_disk_is_logged_once(tmp_path: pathlib.Path) -> None:
+    paths = cache.CacheStore(tmp_path).get_or_ingest(
+        _artifact(), _WritingAdapter()
+    )
+    with logs.recorded() as records, cache.table_session():
+        cache.read_table(paths["demo"])
+        cache.read_table(paths["demo"])
+    table = records.data("table.read")
+    assert (table["entry"], table["rows"]) == (_DIGEST[:8], 2)
+
+
+def test_clearing_the_cache_is_logged(tmp_path: pathlib.Path) -> None:
+    store = cache.CacheStore(tmp_path / "cache")
+    store.get_or_ingest(_artifact(), _WritingAdapter())
+    with logs.recorded() as records:
+        store.clear()
+    assert records.data("cache.clear")["entries"] == 1
+
+
+def test_preset_digest_needs_no_referenced_files(
+    tmp_path: pathlib.Path,
+) -> None:
+    class _Adapter(_WritingAdapter):
+        def referenced_paths(self, artifact: models.TraceArtifact) -> None:
+            raise FileNotFoundError("the files behind the entry are gone")
+
+    with logs.recorded():
+        paths = cache.CacheStore(tmp_path).get_or_ingest(
+            _artifact(), _Adapter()
+        )
+    assert list(paths) == ["demo"]
