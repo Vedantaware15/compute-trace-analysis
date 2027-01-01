@@ -123,10 +123,13 @@ With `-v`, a comparison of two traces takes 10 to 15 lines. Some of them, withou
 ```
 INFO    ingest.discovery: found traces source=a label=a files={"kineto":4} world_size={"kineto":4}
 INFO    ingest.cache: not read from the cache group=a trial=0 format=kineto reason="the files or their modification times have changed" entry=f6361b37
+INFO    adapters.kineto.reader: 12 of 5632 kernels and copies were launched outside every step group=a trial=0 format=kineto
 INFO    ingest.cache: ingest of 4 file(s) group=a trial=0 format=kineto entry=f6361b37 rows={"kernels":5632,"steps":12} dur_ms=412.6
 INFO    engine: 4 aspect(s) to run, 10 not selected=["latency","kernels","overlap","network"]
 WARNING engine: gates not checked, because no aspect reports them metrics=["p99_latency_ms"]
 ```
+
+The `adapters` lines say what the reader of a format guessed or left out. With `-vv` they also say which rank each file got and why. These lines are saved with the cached tables, so you see them on every run. The ones that were repeated from the cache end in `from_cache=true`.
 
 A `WARNING` is something that probably makes the result differ from what you wanted, such as a gate that was not checked, or the same trace given twice.
 

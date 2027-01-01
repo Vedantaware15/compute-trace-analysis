@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- When several files of one run had the same rank, for example because a folder held two runs, CTA added them up as one run without a word. It now warns and names the first file and rank. This applies to Kineto, Nsight Systems, Chakra, GOAL and CTA bundles (#176).
+
+- A Kineto trace with GPU work but no `ProfilerStep` markers was treated as one step without a word, so `--warmup-steps` and `--max-steps` did nothing. CTA now warns about it, as it did for Nsight Systems and JAX traces (#176).
+
 - `cta plot` printed the warning that `--warmup-steps` is larger than the number of steps up to four times. It is now printed once (#176).
 
 - A label with the name of a result column replaced data without a word. With `--labels a,delta`, the kernel tables showed the difference in the place of the second run's times. Others, such as `a,a_count`, crashed with a Polars error. Both are now an error that asks for other labels (#177).
@@ -12,7 +16,9 @@
 
 - `cta` printed a warning as two lines, with the path and source line of the CTA code that raised it. It is now one line, `warning: <text>`, and `--log-file` records it. Warnings from other packages look as before. The log file also gets the repeats that Python hides. In Python, CTA's warnings have the new class `cta.log.CtaWarning`, a kind of `RuntimeWarning`, so existing filters still work. Plugins raise one with `cta.log.warn` (#176).
 
-- There was no way to see what CTA did when a result was wrong, empty or slow. Every command now takes `-v` and `-vv` to show it on stderr, `--log-level` to choose the level per module, and `--log-file` to write it to a JSON lines file. `CTA_LOG` sets the level for every run. It shows which files were found or skipped and as which format, the options in force, whether each trace came from the cache or why not, the rows in each table, which aspects ran and why the others did not, gates that were not checked, plugins, times and errors. What the trace readers and the aspects do inside will follow. `cta profile` needs `--` before a program with options of the same names, because CTA now takes them instead of stopping with an error (#176).
+- There was no way to see what CTA did when a result was wrong, empty or slow. Every command now takes `-v` and `-vv` to show it on stderr, `--log-level` to choose the level per module, and `--log-file` to write it to a JSON lines file. `CTA_LOG` sets the level for every run. It shows which files were found or skipped and as which format, the options in force, whether each trace came from the cache or why not, the rows in each table, which aspects ran and why the others did not, gates that were not checked, plugins, times and errors. What the aspects do inside will follow. `cta profile` needs `--` before a program with options of the same names, because CTA now takes them instead of stopping with an error (#176).
+
+- Nothing said what a trace reader guessed or left out, such as ranks taken from the order of the files, kernels outside every step, GPU metrics that cannot be read or an old `.sqlite` used in place of a newer report. `-v` now shows this and `-vv` shows the details, also when the tables come from the cache. Adapter plugins can do the same with `cta.ingest.cache.note`. The new adapter versions are kineto 2.14, nsys 2.13, ncu 2.3, jax 2.8, chakra 1.6, chakra_host 1.7, goal 1.3, cta 1.3, trtexec_timing 1.2, trtexec_profile 1.4, trtexec_engine 1.3 and jtop 1.5, so traces are ingested again once (#176).
 
 - Plugins and notebooks had no way to log through CTA. The new `cta.log` module has event loggers, timed blocks and sessions that print the records on stderr or append them to a JSON lines file. See `docs/extending.md` (#176).
 

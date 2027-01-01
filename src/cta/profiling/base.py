@@ -20,6 +20,7 @@ import polars as pl
 
 from cta import models
 from cta import plugins
+from cta.ingest import cache
 
 if TYPE_CHECKING:
     from cta.profiling import recorder as recorder_mod
@@ -313,7 +314,8 @@ def ingest_with_adapter(
         ),
     )
     out_dir.mkdir(parents=True, exist_ok=True)
-    return adapter.ingest(artifact, out_dir)
+    with cache.notes_of(adapter):
+        return adapter.ingest(artifact, out_dir)
 
 
 def noop_context() -> contextlib.AbstractContextManager[None]:

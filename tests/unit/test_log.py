@@ -738,11 +738,15 @@ def test_processes_can_share_a_log_file(tmp_path: pathlib.Path) -> None:
     assert len({record["pid"] for record in records}) == 4
 
 
+_NOTE_CALLS = ("note", "debug_note")
+
+
 def _log_calls(tree: ast.AST) -> Iterator[ast.Call]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             owner = ast.unparse(node.func.value)
-            if owner.endswith(("_log", "_logger")) or owner == "log":
+            is_note = owner == "cache" and node.func.attr in _NOTE_CALLS
+            if owner.endswith(("_log", "_logger")) or owner == "log" or is_note:
                 yield node
 
 
@@ -767,4 +771,4 @@ def test_log_calls_in_cta_follow_the_rules() -> None:
                 inside = [type(n) for s in block.body for n in ast.walk(s)]
                 assert ast.Yield not in inside, f"{path.name}:{block.lineno}"
                 assert ast.YieldFrom not in inside, path.name
-    assert found > 30
+    assert found > 80

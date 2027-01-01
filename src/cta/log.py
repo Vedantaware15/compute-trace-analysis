@@ -401,6 +401,32 @@ def warn(
     warnings.warn(CtaWarning(_raw_message(record)), stacklevel=stacklevel + 1)
 
 
+def storable(
+    event: str,
+    msg: str,
+    args: tuple[object, ...],
+    fields: Mapping[str, object],
+) -> dict[str, Any]:
+    """Returns a record's event, text and fields as JSON values.
+
+    Args:
+        event: Name of the event.
+        msg: The message, with ``%`` placeholders for ``args``.
+        args: Arguments of the message.
+        fields: The fields.
+
+    Returns:
+        The ``"event"``, the text as ``"msg"`` and the fields as ``"data"``,
+        cleaned and shortened like those of a log file.
+    """
+    record = logging.LogRecord("", logging.INFO, "", 0, msg, args, None)
+    return {
+        "event": _clean_text(event),
+        "msg": _message(record),
+        "data": _clean(fields),
+    }
+
+
 def parse_levels(spec: str) -> dict[str, int]:
     """Parses a level, or levels per module.
 

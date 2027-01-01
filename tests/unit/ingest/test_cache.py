@@ -585,3 +585,182 @@ def test_preset_digest_needs_no_referenced_files(
             _artifact(), _Adapter()
         )
     assert list(paths) == ["demo"]
+
+
+class _NotingAdapter(_WritingAdapter):
+    def ingest(
+        self, artifact: models.TraceArtifact, out_dir: pathlib.Path
+    ) -> dict[str, pathlib.Path]:
+        cache.note("fake.guess", "%d of %s", 2, "a\nb", names=["x"], exc_info=1)
+        cache.debug_note("fake.detail", "50% done", path=pathlib.Path.home())
+        cache.note("fake.broken", "%d steps", "three", value=float("nan"))
+        cache.note("fake.\ud800", "%s", "\udcff", value=2**80)
+        return super().ingest(artifact, out_dir)
+
+
+_ADAPTER_LOGGER = f"cta.ext.{__name__}"
+
+
+def _notes(records: logs.Records) -> list[tuple[str, str, str]]:
+    return [
+        (record["event"], record["level"], record["msg"])
+        for record in records
+        if record["logger"] == _ADAPTER_LOGGER
+    ]
+
+
+def test_notes_are_saved_without_a_log_and_repeated_from_the_cache(
+    tmp_path: pathlib.Path,
+) -> None:
+    cache.CacheStore(tmp_path / "quiet").get_or_ingest(
+        _artifact(), _NotingAdapter()
+    )
+    with logs.recorded() as first:
+        cache.CacheStore(tmp_path / "logged").get_or_ingest(
+            _artifact(), _NotingAdapter()
+        )
+    for folder in ("quiet", "logged"):
+        with logs.recorded() as later:
+            cache.CacheStore(tmp_path / folder).get_or_ingest(
+                _artifact(), _NotingAdapter()
+            )
+        assert _notes(later) == _notes(first)
+        for event in ("fake.guess", "fake.detail", "fake.broken"):
+            assert later.data(event)["from_cache"] is True
+            assert "from_cache" not in first.data(event)
+    assert _notes(first) == [
+        ("fake.guess", "info", "2 of a\nb"),
+        ("fake.detail", "debug", "50% done"),
+        ("fake.broken", "info", "%d steps (the arguments do not fit)"),
+        ("fake.\\ud800", "info", "\\udcff"),
+    ]
+    assert later.data("fake.detail")["path"] == "~"
+    assert later.data("fake.guess")["names"] == ["x"]
+
+
+def _replace_notes(root: pathlib.Path, notes: object) -> None:
+    (meta_path,) = root.glob("*/*/_meta.json")
+    meta = json.loads(meta_path.read_text())
+    meta["notes"] = notes
+    meta_path.write_text(json.dumps(meta))
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        None,
+        "text",
+        {"event": "a"},
+        [None, 1, "a", [], {}],
+        [{"event": 1, "msg": "m", "data": {}}],
+        [{"event": "e", "msg": None, "data": {}}],
+        [{"event": "e", "msg": "m", "data": ["x"]}],
+    ],
+)
+def test_entry_with_malformed_notes_is_still_used(
+    tmp_path: pathlib.Path, notes: object
+) -> None:
+    store = cache.CacheStore(tmp_path)
+    store.get_or_ingest(_artifact(), _NotingAdapter())
+    _replace_notes(tmp_path, notes)
+    with logs.recorded() as records:
+        tables = store.get_or_ingest(_artifact(), _NotingAdapter())
+    assert list(tables) == ["demo"]
+    assert records.of("cache.hit")
+    assert _notes(records) == []
+
+
+def test_notes_from_someone_elses_cache_stay_harmless(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = cache.CacheStore(tmp_path)
+    store.get_or_ingest(_artifact(), _NotingAdapter())
+    forged = {
+        "event": "x",
+        "msg": "%s %d\n\x1b[31mERROR",
+        "level": "error",
+        "data": {"event": "y", "msg": 1, "exc_info": True, "a": "b" * 9000},
+    }
+    _replace_notes(
+        tmp_path, [forged | {"detail": flag} for flag in (False, "no", None)]
+    )
+    with log.configure("debug"):
+        store.get_or_ingest(_artifact(), _NotingAdapter())
+    lines = [
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if "ERROR" in line or "bbb" in line
+    ]
+    levels = [line.split()[1] for line in lines]
+    assert levels == ["INFO", "DEBUG", "DEBUG"]
+    for line in lines:
+        assert "\x1b" not in line
+        assert r"%s %d\n\x1b[31mERROR" in line
+        assert len(line) < 2500
+
+    _replace_notes(tmp_path, [forged | {"detail": False}] * 5000)
+    with logs.recorded() as records:
+        store.get_or_ingest(_artifact(), _NotingAdapter())
+    assert len(records.of("x")) == 200
+
+
+def test_notes_that_repeat_for_many_files_are_counted(
+    tmp_path: pathlib.Path,
+) -> None:
+    class _ManyFiles(_WritingAdapter):
+        def ingest(
+            self, artifact: models.TraceArtifact, out_dir: pathlib.Path
+        ) -> dict[str, pathlib.Path]:
+            for index in range(300):
+                cache.note("fake.file", "file %d", index)
+                cache.debug_note("fake.detail", "file %d", index)
+                cache.debug_note(f"fake.{index}", "file %d", index)
+            return super().ingest(artifact, out_dir)
+
+    runs = []
+    for _ in range(2):
+        with logs.recorded() as records:
+            cache.CacheStore(tmp_path).get_or_ingest(_artifact(), _ManyFiles())
+        runs.append(_notes(records))
+    assert runs[0] == runs[1]
+    assert len(runs[0]) == 200
+    assert [note for note in runs[0] if note[1] == "info"] == [
+        ("fake.file", "info", "file 0"),
+        ("fake.file", "info", "file 1"),
+        ("fake.file", "info", "file 2"),
+        ("notes.left_out", "info", "701 more notes of these kinds"),
+    ]
+    events = records.data("notes.left_out")["events"]
+    assert events["fake.file"] == 297
+
+
+def test_note_outside_the_cache_is_only_logged(tmp_path: pathlib.Path) -> None:
+    with logs.recorded() as records:
+        _NotingAdapter().ingest(_artifact(), tmp_path)
+        with cache.notes_of(_NotingAdapter()) as saved:
+            cache.note("fake.inside", "text")
+    loggers = [r["logger"] for r in records if r["event"].startswith("fake")]
+    assert loggers == ["cta.adapters"] * 4 + [_ADAPTER_LOGGER]
+    assert [note["event"] for note in saved] == ["fake.inside"]
+
+
+def test_entry_that_another_process_writes_first_is_used(
+    tmp_path: pathlib.Path,
+) -> None:
+    class _SlowAdapter(_NotingAdapter):
+        def ingest(
+            self, artifact: models.TraceArtifact, out_dir: pathlib.Path
+        ) -> dict[str, pathlib.Path]:
+            cache.CacheStore(tmp_path).get_or_ingest(
+                artifact, _WritingAdapter()
+            )
+            return super().ingest(artifact, out_dir)
+
+    with logs.recorded() as records:
+        tables = cache.CacheStore(tmp_path).get_or_ingest(
+            _artifact(), _SlowAdapter()
+        )
+    assert records.of("cache.race")
+    assert tables["demo"].is_file()
+    (meta_path,) = tmp_path.glob("*/*/_meta.json")
+    assert json.loads(meta_path.read_text())["notes"] == []

@@ -9,6 +9,7 @@ Parquet files from disk.
 
 from __future__ import annotations
 
+import collections
 from collections.abc import Callable, Iterable, Iterator
 import contextlib
 import contextvars
@@ -19,7 +20,7 @@ import pathlib
 import shutil
 import tempfile
 import threading
-from typing import Any
+from typing import Any, NamedTuple
 
 import orjson
 import polars as pl
@@ -29,6 +30,8 @@ from cta import models
 from cta import plugins
 
 _log = log.get_logger(__name__)
+# For notes of an adapter that is called directly, without the cache.
+_adapters_log = log.get_logger("cta.adapters")
 
 _FULL_HASH_LIMIT = 4 * 1024 * 1024  # 4 MiB
 _INTERIOR_SAMPLES = 14
@@ -147,6 +150,23 @@ def active_session() -> TableSession | None:
     return _ACTIVE_SESSION.get()
 
 
+# The notes of one trace, and those with the same event, by level.
+_MAX_NOTES = 200
+_MAX_REPEATS = {logging.INFO: 3, logging.DEBUG: 20}
+
+
+class _Notes(NamedTuple):
+    """What an adapter noted about the trace it is reading."""
+
+    logger: log.EventLogger
+    saved: list[dict[str, Any]]
+    counts: collections.Counter[tuple[int, str]]
+    left_out: collections.Counter[tuple[int, str]]
+
+
+_NOTES: contextvars.ContextVar[_Notes | None] = contextvars.ContextVar(
+    "cta_ingest_notes", default=None
+)
 _INGEST_WARNINGS: contextvars.ContextVar[list[str] | None] = (
     contextvars.ContextVar("cta_ingest_warnings", default=None)
 )
@@ -170,6 +190,111 @@ def warn(message: str) -> None:
     label = _WARNING_LABEL.get()
     text = f"{label}: {message}" if label else message
     log.warn("ingest.warning", "%s", text)
+
+
+def note(event: str, msg: str, /, *args: object, **fields: object) -> None:
+    """Logs a decision of an adapter that explains a result, at INFO.
+
+    The note is saved with the tables, also when nothing is logged, and logged
+    again whenever they are read from the cache, with ``from_cache=true``. Call
+    it from the thread that runs ``ingest``. Of an event that comes back for
+    many files, only the first few are logged, and the rest are counted.
+
+    Args:
+        event: Name of the event, such as ``my_format.steps_guessed``.
+        msg: The message, with ``%`` placeholders for ``args``.
+        *args: Arguments of the message.
+        **fields: Fields of the record.
+    """
+    _note(logging.INFO, event, msg, args, fields)
+
+
+def debug_note(
+    event: str, msg: str, /, *args: object, **fields: object
+) -> None:
+    """Logs a detail like :func:`note`, at DEBUG."""
+    _note(logging.DEBUG, event, msg, args, fields)
+
+
+def _note(
+    level: int,
+    event: str,
+    msg: str,
+    args: tuple[object, ...],
+    fields: dict[str, Any],
+) -> None:
+    notes = _NOTES.get()
+    if notes is None:
+        emit = (
+            _adapters_log.info if level == logging.INFO else _adapters_log.debug
+        )
+        emit(event, msg, *args, **fields)
+        return
+    notes.counts[level, event] += 1
+    if (
+        notes.counts[level, event] <= _MAX_REPEATS[level]
+        and len(notes.saved) < _MAX_NOTES - 1
+    ):
+        _save_note(notes, level, event, msg, args, fields)
+    else:
+        notes.left_out[level, event] += 1
+
+
+def _save_note(
+    notes: _Notes,
+    level: int,
+    event: str,
+    msg: str,
+    args: tuple[object, ...],
+    fields: dict[str, Any],
+) -> None:
+    emit = notes.logger.info if level == logging.INFO else notes.logger.debug
+    emit(event, msg, *args, **fields)
+    saved = log.storable(event, msg, args, fields)
+    notes.saved.append({**saved, "detail": level == logging.DEBUG})
+
+
+@contextlib.contextmanager
+def notes_of(adapter: plugins.TraceAdapter) -> Iterator[list[dict[str, Any]]]:
+    """Collects the notes of an adapter, which log under its module's name.
+
+    Args:
+        adapter: The adapter that runs inside the block.
+
+    Yields:
+        The notes, as they are saved in the cache.
+    """
+    notes = _Notes(
+        log.get_logger(str(type(adapter).__module__)),
+        [],
+        collections.Counter(),
+        collections.Counter(),
+    )
+    token = _NOTES.set(notes)
+    try:
+        yield notes.saved
+        if notes.left_out:
+            _save_note(
+                notes,
+                max(level for level, _ in notes.left_out),
+                "notes.left_out",
+                "%d more notes of these kinds",
+                (notes.left_out.total(),),
+                {"events": {e: n for (_, e), n in notes.left_out.items()}},
+            )
+    finally:
+        _NOTES.reset(token)
+
+
+def _repeat_notes(
+    adapter: plugins.TraceAdapter, notes: list[dict[str, Any]]
+) -> None:
+    """Logs saved notes again, never above INFO: anyone can write a cache."""
+    logger = log.get_logger(str(type(adapter).__module__))
+    for saved in notes:
+        emit = logger.debug if saved["detail"] else logger.info
+        fields = {**saved["data"], "from_cache": True}
+        emit(saved["event"], "%s", saved["msg"], **fields)
 
 
 def compute_artifact_digest(
@@ -299,7 +424,7 @@ class CacheStore:
             target_dir = self.entry_dir(digest)
             entry, problem = _read_entry(target_dir)
             if entry is not None:
-                cached_paths, messages = entry
+                cached_paths, messages, notes = entry
                 if _log.is_enabled(logging.INFO):
                     _log.info(
                         "cache.hit",
@@ -307,6 +432,7 @@ class CacheStore:
                         entry=digest[:8],
                         rows=_row_counts(cached_paths),
                     )
+                _repeat_notes(adapter, notes)
                 for message in messages:
                     warn(message)
                 return cached_paths
@@ -327,12 +453,15 @@ class CacheStore:
             recorded: list[str] = []
             token = _INGEST_WARNINGS.set(recorded)
             try:
-                with _log.span(
-                    "ingest.read",
-                    "ingest of %d file(s)",
-                    len(artifact.paths),
-                    entry=digest[:8],
-                ) as span:
+                with (
+                    notes_of(adapter) as notes,
+                    _log.span(
+                        "ingest.read",
+                        "ingest of %d file(s)",
+                        len(artifact.paths),
+                        entry=digest[:8],
+                    ) as span,
+                ):
                     ingested_paths = adapter.ingest(artifact, stage_dir)
                     if _log.is_enabled(logging.INFO):
                         span.set(rows=_row_counts(ingested_paths))
@@ -343,7 +472,7 @@ class CacheStore:
                         "another process wrote the entry first; using that",
                         entry=digest[:8],
                     )
-                    cached_paths, _ = entry
+                    cached_paths = entry.tables
                     _rekey_session(ingested_paths, cached_paths)
                     return cached_paths
                 return _publish(
@@ -351,6 +480,7 @@ class CacheStore:
                     adapter,
                     ingested_paths,
                     recorded,
+                    notes,
                     stage_dir,
                     target_dir,
                 )
@@ -470,10 +600,30 @@ def _entries_by_files(
     return entries
 
 
-def _read_entry(
-    target_dir: pathlib.Path,
-) -> tuple[tuple[dict[str, pathlib.Path], list[str]] | None, str]:
-    """Returns the tables and warnings of an entry, or why it is unusable.
+class _Entry(NamedTuple):
+    """What the cache holds of one trace."""
+
+    tables: dict[str, pathlib.Path]
+    warnings: list[str]
+    notes: list[dict[str, Any]]
+
+
+def _usable_notes(notes: object) -> list[dict[str, Any]]:
+    """Returns the notes of an entry that have the form CTA writes."""
+    if not isinstance(notes, list):
+        return []
+    return [
+        {**item, "detail": item.get("detail") is not False}
+        for item in notes[:_MAX_NOTES]
+        if isinstance(item, dict)
+        and isinstance(item.get("event"), str)
+        and isinstance(item.get("msg"), str)
+        and isinstance(item.get("data"), dict)
+    ]
+
+
+def _read_entry(target_dir: pathlib.Path) -> tuple[_Entry | None, str]:
+    """Returns an entry, or None and why it is unusable.
 
     The entry is None if it is incomplete or lists a file outside its own
     folder, which CTA never writes but a cache from someone else can. The
@@ -487,6 +637,7 @@ def _read_entry(
             for name, file_name in meta["tables"].items()
         }
         messages = [str(message) for message in meta.get("warnings", [])]
+        notes = _usable_notes(meta.get("notes"))
     except FileNotFoundError:
         return None, ""
     except (ValueError, KeyError, AttributeError, TypeError, OSError) as exc:
@@ -501,7 +652,7 @@ def _read_entry(
         return None, f"its entry lacks the table(s) {', '.join(unusable)}"
     if not cached_paths:
         return None, "its entry has no tables"
-    return (cached_paths, messages), ""
+    return _Entry(cached_paths, messages, notes), ""
 
 
 def _publish(
@@ -509,6 +660,7 @@ def _publish(
     adapter: plugins.TraceAdapter,
     ingested_paths: dict[str, pathlib.Path],
     messages: list[str],
+    notes: list[dict[str, Any]],
     stage_dir: pathlib.Path,
     target_dir: pathlib.Path,
 ) -> dict[str, pathlib.Path]:
@@ -536,6 +688,7 @@ def _publish(
                 "sources": [str(path) for path in artifact.paths],
                 "tables": file_names,
                 "warnings": messages,
+                "notes": notes,
             },
             option=orjson.OPT_INDENT_2,
         )

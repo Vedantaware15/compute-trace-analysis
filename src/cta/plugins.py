@@ -248,7 +248,8 @@ class TraceAdapter(Protocol):
         """Converts an artifact's trace files into Parquet tables.
 
         Warn about the trace with ``cta.ingest.cache.warn``, which repeats the
-        warning when the tables are read from the cache.
+        warning when the tables are read from the cache. ``cache.note`` and
+        ``cache.debug_note`` do the same for log records.
 
         Args:
             artifact: The trace files to read.
