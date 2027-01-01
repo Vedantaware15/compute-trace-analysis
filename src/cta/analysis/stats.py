@@ -380,14 +380,20 @@ def compare_entity_tables(
         nothing to compare.
 
     Raises:
-        ValueError: Two output columns would get the same name.
+        ValueError: Two output columns would get the same name, including
+            fields of a struct key that may be unnested.
     """
     count_labels = [
         f"{label}_count"
         for label, entities in zip(group_labels, group_tables, strict=True)
         if count_column and count_column in entities.columns
     ]
-    output_columns = [key_column, *group_labels, *count_labels]
+    key_columns = {key_column}
+    for entities in group_tables:
+        dtype = entities.schema.get(key_column)
+        if isinstance(dtype, pl.Struct):
+            key_columns.update(field.name for field in dtype.fields)
+    output_columns = [*key_columns, *group_labels, *count_labels]
     if len(group_labels) == 2:
         output_columns += ["delta", "delta_pct", "speedup"]
     elif len(group_labels) == 1:
