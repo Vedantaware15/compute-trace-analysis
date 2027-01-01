@@ -673,6 +673,51 @@ def test_entity_table_rejects_ambiguous_columns(
         )
 
 
+@pytest.mark.parametrize(
+    ("labels", "field"),
+    [
+        (["module"], "module"),
+        (["x", "module"], "module"),
+        (["x", "module", "y"], "module"),
+        (["x", "y"], "x_count"),
+    ],
+)
+def test_entity_table_rejects_struct_field_collisions(
+    labels: list[str], field: str
+) -> None:
+    table = pl.DataFrame(
+        {"name": [{"name": "f", field: "m"}], "ms": [2.0], "calls": [3]}
+    )
+    with pytest.raises(ValueError, match=f"ambiguous entity columns.*{field}"):
+        stats.compare_entity_tables(
+            labels,
+            [table] * len(labels),
+            key_column="name",
+            value_column="ms",
+            count_column="calls",
+        )
+
+
+def test_entity_table_allows_unambiguous_struct_fields() -> None:
+    table = pl.DataFrame({"name": [{"name": "f", "module": "m"}], "ms": [2.0]})
+    diff = stats.compare_entity_tables(
+        ["x", "y"],
+        [table, table],
+        key_column="name",
+        value_column="ms",
+    ).unnest("name")
+    assert diff.columns == [
+        "name",
+        "module",
+        "x",
+        "y",
+        "delta",
+        "delta_pct",
+        "speedup",
+    ]
+    assert diff.row(0) == ("f", "m", 2.0, 2.0, 0.0, 0.0, 1.0)
+
+
 def test_entity_table_allows_names_of_columns_not_generated() -> None:
     table = pl.DataFrame({"name": ["f"], "ms": [2.0]})
     diff = stats.compare_entity_tables(
