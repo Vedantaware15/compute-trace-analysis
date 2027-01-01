@@ -200,7 +200,7 @@ class CtaBundleAdapter:
             return result
 
         frames_by_table: dict[str, list[pl.DataFrame]] = {}
-        ranks_by_table: dict[str, list[tuple[str, set[int]]]] = {}
+        ranks_by_table: dict[str, list[tuple[str, set[int], set[int]]]] = {}
         manifests = [_load_manifest(path) for path in paths]
         _note_origin(manifests)
         for manifest_path, manifest in zip(paths, manifests, strict=True):
@@ -213,6 +213,7 @@ class CtaBundleAdapter:
                         (
                             f"{manifest_path.parent.name}/{manifest_path.name}",
                             set(frame["rank"].unique().to_list()),
+                            set(),
                         )
                     )
         # Bundles of several profilers can have the same rank, but not the

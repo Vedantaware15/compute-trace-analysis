@@ -97,16 +97,17 @@ def rank_and_source(path: pathlib.Path, fallback: int) -> tuple[int, str]:
 def note_ranks(
     ranks: Mapping[pathlib.Path, tuple[int, str]],
     sizes: Iterable[int] | None = None,
+    steps: Iterable[Set[int]] | None = None,
 ) -> set[int]:
     """Notes which rank each file got, and what looks wrong about it.
 
-    Warns about files with the same rank, which are often separate runs in one
-    folder.
+    Warns about files with the same rank, see ``warn_shared_ranks``.
 
     Args:
         ranks: Each trace file's first rank, and whether that comes from the
             ``"trace"``, the file's ``"name"`` or its ``"position"``.
         sizes: The number of ranks in each file, if that can be more than one.
+        steps: The step numbers in each file, if the format has them.
 
     Returns:
         The ranks of all files.
@@ -142,7 +143,12 @@ def note_ranks(
             len(ranks),
         )
     note_missing_ranks(numbers)
-    warn_shared_ranks(held)
+    warn_shared_ranks(
+        (name, own, numbers_of_steps)
+        for (name, own), numbers_of_steps in zip(
+            held, steps or itertools.repeat(frozenset[int]()), strict=False
+        )
+    )
     return numbers
 
 
@@ -164,22 +170,32 @@ def note_missing_ranks(ranks: Set[int]) -> None:
         )
 
 
-def warn_shared_ranks(files: Iterable[tuple[str, Set[int]]]) -> bool:
+def warn_shared_ranks(
+    files: Iterable[tuple[str, Set[int], Set[int]]],
+) -> bool:
     """Warns about files with the same rank: often two runs in one folder.
 
+    Files of one rank with different steps are parts of one run, such as those
+    of a PyTorch schedule that repeats, and give no warning.
+
     Args:
-        files: The name of each file and the ranks in it.
+        files: The name of each file, its ranks and its step numbers, which
+            are empty if they are unknown.
 
     Returns:
         Whether there was something to warn about.
     """
-    name_of: dict[int, str] = {}
+    seen: dict[int, tuple[str, set[int]]] = {}
     shared: dict[int, str] = {}
-    for name, ranks in files:
+    for name, ranks, steps in files:
         for rank in ranks:
-            if rank in name_of:
-                shared.setdefault(rank, name_of[rank])
-            name_of.setdefault(rank, name)
+            if rank not in seen:
+                seen[rank] = name, set(steps)
+                continue
+            first, earlier = seen[rank]
+            if not steps or not earlier or steps & earlier:
+                shared.setdefault(rank, first)
+            earlier |= steps
     if shared:
         rank = min(shared)
         cache.warn(

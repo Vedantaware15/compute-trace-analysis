@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- When several files of one run had the same rank, for example because a folder held two runs, CTA added them up as one run without a word. It now warns and names the first file and rank. This applies to Kineto, Nsight Systems, Chakra, GOAL and CTA bundles (#176).
+- When several files of one run had the same rank, for example because a folder held two runs, CTA added them up as one run without a word. It now warns and names the first file and rank, unless the step numbers in the files differ, as in the files of a PyTorch `schedule` with `repeat`. This applies to Kineto, Nsight Systems, Chakra, GOAL and CTA bundles (#176).
 
 - A Kineto trace with GPU work but no `ProfilerStep` markers was treated as one step without a word, so `--warmup-steps` and `--max-steps` did nothing. CTA now warns about it, as it did for Nsight Systems and JAX traces (#176).
 

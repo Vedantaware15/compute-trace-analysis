@@ -880,6 +880,10 @@ class NsysAdapter:
                 )
             },
             sizes,
+            [
+                set(frames["steps"]["step"].to_list())
+                for frames, _, _ in reports
+            ],
         )
         per_report = [
             {

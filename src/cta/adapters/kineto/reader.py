@@ -87,12 +87,14 @@ class KinetoAdapter:
 
         positions = common.fallback_positions(artifact.paths)
         ranks: dict[pathlib.Path, tuple[int, str]] = {}
+        step_numbers: list[set[int]] = []
         unmarked: list[str] = []
         unlaunched = 0
         for path in sorted(artifact.paths):
             columns = _parser.read_kineto(str(path))
             ranks[path] = _shard_rank(columns, path, positions[path])
             rank, _ = ranks[path]
+            step_numbers.append(set(columns["step_id"].tolist()))
             if len(columns["gpu_name"]) and not len(columns["step_id"]):
                 unmarked.append(path.name)
             unlaunched += int((columns["gpu_launch_ns"] < 0).sum())
@@ -116,7 +118,10 @@ class KinetoAdapter:
         ]
         runtime = pl.DataFrame(runtime_rows, schema=table_schemas.RUNTIME)
         common.note_gpu_work(
-            kernels, steps, common.note_ranks(ranks), unlaunched
+            kernels,
+            steps,
+            common.note_ranks(ranks, steps=step_numbers),
+            unlaunched,
         )
         if unmarked:
             others = len(unmarked) - 1

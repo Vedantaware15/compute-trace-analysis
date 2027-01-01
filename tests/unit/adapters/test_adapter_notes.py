@@ -6,6 +6,7 @@ from collections.abc import Callable
 import json
 import os
 import pathlib
+import shutil
 import sqlite3
 from typing import Any
 
@@ -172,6 +173,39 @@ def test_two_files_of_one_rank_give_a_warning(
         _ingest(trace_format, *paths)
     assert str(caught[0].message).startswith(f"{paths[0].name}: ")
     assert len(caught) == 1
+
+
+@pytest.mark.parametrize("trace_format", ["kineto", "nsys"])
+def test_files_of_one_rank_with_other_steps_are_one_run(
+    tmp_path: pathlib.Path,
+    recwarn: pytest.WarningsRecorder,
+    trace_format: str,
+) -> None:
+    paths = []
+    for index in range(3):
+        if trace_format == "kineto":
+            trace = _kernel(rank=0)
+            trace["traceEvents"][2]["name"] = f"ProfilerStep#{index}"
+            paths.append(_write_json(tmp_path / f"t{index}.json", trace))
+        else:
+            paths.append(
+                nsys.write_sqlite(tmp_path / f"t{index}_rank0.sqlite", steps=1)
+            )
+            _edit_sqlite(
+                paths[-1],
+                f"UPDATE NVTX_EVENTS SET text = 'ProfilerStep#{index}' "
+                "WHERE text IS NOT NULL;",
+            )
+    _ingest(trace_format, *paths)
+    assert not recwarn
+    with pytest.warns(log.CtaWarning, match=r"^t0.*: 1 rank.* more than one"):
+        _ingest(trace_format, *paths, _copy(paths[2], "again_rank0"))
+
+
+def _copy(path: pathlib.Path, name: str) -> pathlib.Path:
+    target = path.with_name(f"z_{name}{path.suffix}")
+    shutil.copy(path, target)
+    return target
 
 
 def _write_bundle(

@@ -416,7 +416,7 @@ class GoalAdapter:
         common.note_missing_ranks(set(nodes["rank"].unique().to_list()))
         common.warn_shared_ranks(
             [
-                (path.name, set(frame["rank"].unique().to_list()))
+                (path.name, set(frame["rank"].unique().to_list()), set())
                 for path, frame in files
             ]
         )
