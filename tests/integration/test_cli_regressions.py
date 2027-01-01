@@ -75,7 +75,10 @@ def test_manifest_rejects_duplicate_group_labels(
     assert "labels must be unique: 'shared' is used by a, b" in result.output
 
 
-@pytest.mark.parametrize("labels", ["x,delta", "x,x_count", "x,name"])
+@pytest.mark.parametrize(
+    "labels",
+    ["module", "x,delta", "x,x_count", "x,name", "x,module", "x,module,y"],
+)
 def test_cpu_cli_rejects_entity_column_collisions(
     labels: str, tmp_path: pathlib.Path
 ) -> None:
@@ -83,19 +86,22 @@ def test_cpu_cli_rejects_entity_column_collisions(
         pathlib.Path(__file__).resolve().parents[1]
         / "data_real/i/cprofile/resnet/ranks4"
     )
-    if not (captures / "rank1").is_dir() or not (captures / "rank2").is_dir():
+    group_labels = labels.split(",")
+    runs = [captures / f"rank{i}" for i in range(1, len(group_labels) + 1)]
+    if not all(run.is_dir() for run in runs):
         pytest.skip("Public cProfile captures not downloaded")
+    command = "analyze" if len(group_labels) == 1 else "compare"
+    option = "--label" if command == "analyze" else "--labels"
     result = cli_runner.invoke(
         cli_app.app,
         [
-            "compare",
-            str(captures / "rank1"),
-            str(captures / "rank2"),
+            command,
+            *(str(run) for run in runs),
             "--aspects",
             "cpu",
             "--format",
             "json",
-            "--labels",
+            option,
             labels,
             "--cache-dir",
             str(tmp_path / "cache"),
@@ -103,7 +109,7 @@ def test_cpu_cli_rejects_entity_column_collisions(
     )
     assert result.exit_code == 2
     assert "ambiguous entity columns" in result.output
-    assert labels.split(",")[1] in result.output
+    assert group_labels[min(1, len(group_labels) - 1)] in result.output
     assert "Traceback" not in result.output
 
 
