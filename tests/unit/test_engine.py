@@ -645,6 +645,47 @@ def test_import_cta_is_lazy() -> None:
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+@pytest.mark.parametrize(
+    ("labels", "clash"),
+    [
+        (["name"], "name"),
+        (["share_pct"], "share_pct"),
+        (["x", "delta"], "delta"),
+        (["delta_pct", "x"], "delta_pct"),
+        (["x", "speedup"], "speedup"),
+        (["x", "x_count"], "x_count"),
+        (["x", "name", "y"], "name"),
+        (["x", "x_count", "y"], "x_count"),
+        (["x", "x", "y"], "x"),
+    ],
+)
+def test_entity_table_rejects_ambiguous_columns(
+    labels: list[str], clash: str
+) -> None:
+    table = pl.DataFrame({"name": ["f"], "ms": [2.0], "calls": [3]})
+    with pytest.raises(ValueError, match=f"ambiguous entity columns.*{clash}"):
+        stats.compare_entity_tables(
+            labels,
+            [table] * len(labels),
+            key_column="name",
+            value_column="ms",
+            count_column="calls",
+        )
+
+
+def test_entity_table_allows_names_of_columns_not_generated() -> None:
+    table = pl.DataFrame({"name": ["f"], "ms": [2.0]})
+    diff = stats.compare_entity_tables(
+        ["delta", "share_pct", "delta_count"],
+        [table] * 3,
+        key_column="name",
+        value_column="ms",
+        count_column="calls",
+    )
+    assert diff.columns == ["name", "delta", "share_pct", "delta_count"]
+    assert diff.row(0) == ("f", 2.0, 2.0, 2.0)
+
+
 def test_compare_entity_tables_survives_an_empty_untyped_group() -> None:
     # For example, a capture without OS-runtime rows.
     empty = pl.DataFrame({"name": [], "duration_ms": [], "calls": []})
