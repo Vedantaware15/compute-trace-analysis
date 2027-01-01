@@ -831,3 +831,26 @@ def test_label_that_names_a_result_column_is_an_error(
     )
     assert result.exit_code == 2, result.exception
     assert "give the groups other labels" in " ".join(result.stderr.split())
+
+
+@pytest.mark.parametrize("command", ["compare", "plot"])
+@pytest.mark.parametrize(
+    ("contents", "key"),
+    [
+        ("groups: [", "YAML"),
+        ("groups:", "groups"),
+        ("groups: [null]", "groups[0]"),
+        ("groups: []\nconfig: {gates: wrong}", "config.gates"),
+        ("groups: []\nconfig: {ranks: [null]}", "config.ranks"),
+    ],
+)
+def test_manifest_cli_reports_invalid_input(
+    tmp_path: pathlib.Path, command: str, contents: str, key: str
+) -> None:
+    path = tmp_path / "malformed.yaml"
+    path.write_text(contents)
+    result = cli_runner.invoke(cli_app.app, [command, "--manifest", str(path)])
+    assert result.exit_code == 2
+    assert "error:" in result.output.lower()
+    assert key in result.output
+    assert "Traceback" not in result.output

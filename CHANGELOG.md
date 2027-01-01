@@ -16,6 +16,8 @@
 
 - Plugins and notebooks had no way to log through CTA. The new `cta.log` module has event loggers, timed blocks and sessions that print the records on stderr or append them to a JSON lines file. See `docs/extending.md` (#176).
 
+- Malformed YAML or incorrectly shaped manifest groups and configuration options could produce a traceback and exit code 1. `cta compare` and `cta plot` now identify the offending key or YAML syntax position and exit with code 2. Previously tolerated forms are now rejected: strings for `ranks` or `devices` (such as `"01"`, formerly read character by character), `tags` expressed as a list of pairs, and `trials: false` alongside `path` (#153).
+
 - Missing traces and invalid export paths could print a traceback; the CLI now reports the path and exits with code 2. Unsupported report formats fail before analysis. Plotting a manifest now respects an explicit cache directory instead of ignoring it, and a profiler killed by a signal returns the shell-compatible exit code (#53).
 
 - A misplaced gate could silently disable a regression check. Unknown keys under `config` and at the top level of a manifest now raise an error, even if their value is null or they only hold a YAML anchor. Manifest gates accept percentages such as `"+5%"` just like `--gate`. Both `cta compare` and `cta plot` now reject boolean thresholds such as `true`, which used to mean 1% (#52).
