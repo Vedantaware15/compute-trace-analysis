@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Malformed YAML and incorrectly shaped manifest groups or options now report an error naming the offending key (or YAML location) instead of a traceback in `cta compare` and `cta plot` (#153).
+- Malformed YAML or incorrectly shaped manifest groups and configuration options could produce a traceback and exit code 1. `cta compare` and `cta plot` now identify the offending key or YAML syntax position and exit with code 2. Previously tolerated forms are now rejected: strings for `ranks` or `devices` (such as `"01"`, formerly read character by character), `tags` expressed as a list of pairs, and `trials: false` alongside `path` (#153).
 
 - Missing traces and invalid export paths could print a traceback; the CLI now reports the path and exits with code 2. Unsupported report formats fail before analysis. Plotting a manifest now respects an explicit cache directory instead of ignoring it, and a profiler killed by a signal returns the shell-compatible exit code (#53).
 
