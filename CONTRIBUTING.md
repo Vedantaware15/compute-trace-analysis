@@ -46,6 +46,7 @@ src/cta/
   table_schemas.py     tables shared by several formats
   gating.py, cost.py   regression gates and their cost
   diagnosis.py         what limits a run
+  log.py               event loggers and log sessions
   ingest/              finding traces, manifests and the Parquet cache
   profiling/           cta profile
   adapters/            one package per trace format

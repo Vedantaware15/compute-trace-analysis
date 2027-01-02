@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 
+from cta.cli import options
 from cta.cli import output
 
 
@@ -126,4 +127,4 @@ def analyze_command(
 
 def register(app: typer.Typer) -> None:
     """Adds ``cta analyze`` to the application."""
-    app.command("analyze")(analyze_command)
+    app.command("analyze")(options.logged(analyze_command))
