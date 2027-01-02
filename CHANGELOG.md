@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.0 - 2027-01-02
+
+Every command can now show or log what it did with your traces, with `-v` and `--log-file`. Mistakes in options and manifests that CTA used to ignore now give a warning or an error, so a manifest that worked with 0.2 can be refused.
+
 - A mistyped `--opt`, such as `--opt tracee=cuda`, was ignored without a word, so a long capture ran with the wrong settings. CTA now warns before the run and lists the options of the profiler. This also applies to `--sidecar-opt`, `cta.profile` and `cta.profile_command`. A profiler plugin can list its options in `option_names`; without a list it is not checked (#176).
 
 - When a profiler in `with cta.profile(..., keep_raw=True)` failed to stop and the folder already held a `raw` folder, the raw files were saved twice, in two `failed_` folders. They are now saved once (#176).
