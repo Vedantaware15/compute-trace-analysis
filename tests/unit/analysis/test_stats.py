@@ -97,7 +97,7 @@ def test_tables_without_a_common_name_are_logged(
     assert record["level"] == level
     assert record["msg"].startswith(text)
     assert record["data"] == {
-        "names": "name",
-        "values": "ms",
-        "rows": {"a": 2, "^b.*$": len(other)},
+        "key_column": "name",
+        "value_column": "ms",
+        "rows_by_group": {"a": 2, "^b.*$": len(other)},
     }

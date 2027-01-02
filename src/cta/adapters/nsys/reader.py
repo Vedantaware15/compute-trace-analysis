@@ -124,7 +124,7 @@ def _resolve_sqlite(path: pathlib.Path, out_dir: pathlib.Path) -> pathlib.Path:
             "converted the report to .sqlite",
             name=path.name,
             tool=pathlib.Path(nsys_executable).name,
-            seconds=round(time.perf_counter() - start, 1),
+            dur_ms=round(1e3 * (time.perf_counter() - start), 3),
         )
         return export_path
     if sibling_path.exists():
@@ -667,7 +667,7 @@ def _ingest_report(
             "nsys.tables",
             "tables of the export",
             name=db_path.name,
-            ranks=len(ranks),
+            rank_count=len(ranks),
             tables=sorted(t for t in tables if not t.startswith("ENUM_")),
         )
         if "StringIds" not in tables:

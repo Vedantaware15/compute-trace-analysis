@@ -43,7 +43,7 @@ def _write_figures(
                 "plot.failed",
                 "a plot could not be drawn and is left out",
                 kind=kind,
-                error=str(exc),
+                reason=str(exc),
             )
             _log.debug("plot.error", "the plot failed", exc_info=exc, kind=kind)
             skipped.append(kind)
@@ -54,7 +54,7 @@ def _write_figures(
         "%d plot(s) drawn, %d skipped",
         len(written),
         len(skipped),
-        format=extension,
+        file_format=extension,
         skipped=skipped,
     )
     return written

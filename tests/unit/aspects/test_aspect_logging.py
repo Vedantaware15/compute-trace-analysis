@@ -183,7 +183,7 @@ def test_gpu_metrics_outside_the_steps_are_logged(
     inside = gpu | {"nsys.gpu_metrics": samples}
     _, records = _run("overlap", inside, folder=tmp_path)
     assert not records.of("overlap.metrics_unsliced")
-    counts = records.data("overlap.metric_samples")["samples"]
+    counts = records.data("overlap.metric_samples")["samples_by_metric"]
     assert set(counts.values()) == {2}
     later = samples.with_columns(pl.col("timestamp_ns") + 10**12)
     outside = gpu | {"nsys.gpu_metrics": later}
@@ -239,7 +239,7 @@ def test_graph_records_and_warnings_name_their_trial(
     graphs = [record["data"] for record in records.of("dag.edges")]
     assert [graph["trial"] for graph in graphs] == [0, 1]
     assert graphs[0]["resolved"] == graphs[0]["dependencies"] == edges.height
-    assert set(graphs[0]["ms"]) == {"index", "dependencies", "link"}
+    assert set(graphs[0]["phase_ms"]) == {"index", "dependencies", "link"}
 
 
 def test_log_counts_dependencies_on_unknown_nodes_and_linked_messages(
@@ -319,9 +319,10 @@ def test_logged_rows_match_a_real_two_gpu_capture(
     kernels = report.aspects["kernels"].summary
     launches = kernels.filter(metric="kernel_launches")["multigpu_gpumetrics"]
     done = records.data("slice.done")
-    assert done["after"]["kernels"] == launches.item() > 0
-    assert done["before"]["kernels"] == 583
-    assert done["after"]["steps"] < done["before"]["steps"] == 40
+    before, after = done["table_rows_before"], done["table_rows_after"]
+    assert after["kernels"] == launches.item() > 0
+    assert before["kernels"] == 583
+    assert after["steps"] < before["steps"] == 40
     assert not records.of("slice.missing")
 
 

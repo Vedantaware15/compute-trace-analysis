@@ -93,10 +93,10 @@ def test_same_trace_under_two_names_is_a_warning(run: dict[str, Any]) -> None:
     run["candidate"] = run["baseline"]
     with logs.recorded() as records:
         cta.compare(**run)
-    assert records.data("ingest.same_trace") == {"trials": ["a_0", "a_1"]}
+    assert records.data("ingest.same_trace") == {"trial_names": ["a_0", "a_1"]}
     assert records.data("groups.relabelled") == {
-        "before": ["a", "a"],
-        "after": ["a_0", "a_1"],
+        "old_labels": ["a", "a"],
+        "new_labels": ["a_0", "a_1"],
     }
 
 
@@ -116,7 +116,7 @@ def test_log_says_which_format_supplies_a_table(tmp_path: pathlib.Path) -> None:
     for name, used in shadowed["instead"].items():
         assert tables[name] == tables[f"{used}.{name}"]
         assert tables[name] != tables[f"{shadowed['format']}.{name}"]
-    missing = records.data("tables.shared")["missing"]
+    missing = records.data("tables.shared")["missing_trials"]
     assert missing["osrt"] == ["b"]
 
 
@@ -182,8 +182,8 @@ def test_log_says_what_became_of_the_gates(run: dict[str, Any]) -> None:
     (done,) = records.of("gates.done")
     assert done["msg"] == "1 of 2 gate(s) failed"
     assert done["data"] == {
-        "failed": ["mean_step_ms"],
-        "not_checked": ["typo_ms"],
+        "failed_metrics": ["mean_step_ms"],
+        "unchecked_metrics": ["typo_ms"],
     }
     assert records.data("gates.missing") == {"metrics": ["typo_ms"]}
 
@@ -201,7 +201,10 @@ def test_gates_of_a_single_group_are_a_warning(run: dict[str, Any]) -> None:
 def test_wrong_number_of_labels_is_a_warning(run: dict[str, Any]) -> None:
     with logs.recorded() as records:
         cta.compare(**run, labels=["only one"])
-    assert records.data("groups.label_count") == {"labels": 1, "inputs": 2}
+    assert records.data("groups.label_count") == {
+        "label_count": 1,
+        "input_count": 2,
+    }
 
 
 def test_run_names_the_plugins_from_other_packages(
@@ -218,8 +221,8 @@ def test_run_names_the_plugins_from_other_packages(
     with logs.recorded() as records:
         cta.compare(**run)
     assert records.data("run.plugins") == {
-        "adapters": {},
-        "aspects": {"mine": "my_package.aspect"},
+        "plugin_adapters": {},
+        "plugin_aspects": {"mine": "my_package.aspect"},
     }
 
 
@@ -264,13 +267,14 @@ def test_log_says_what_the_options_leave_of_each_group(
     done = [record["data"] for record in records.of("slice.done")]
     for data, label in zip(done, ["a", "b"], strict=True):
         assert data["group"] == label
-        assert (data["before"]["steps"], data["after"]["steps"]) == (3, 1)
-        assert (data["before"]["kernels"], data["after"]["kernels"]) == (6, 2)
+        before, after = data["table_rows_before"], data["table_rows_after"]
+        assert (before["steps"], after["steps"]) == (3, 1)
+        assert (before["kernels"], after["kernels"]) == (6, 2)
     summary = report.aspects["kernels"].summary
     launches = summary.filter(metric="kernel_launches").row(0, named=True)
     assert (launches["baseline"], launches["candidate"]) == (2, 2)
     kernels = [
-        (r["data"]["group"], r["data"]["trial"], r["data"]["after"])
+        (r["data"]["group"], r["data"]["trial"], r["data"]["rows_after"])
         for r in records.of("slice.table")
         if r["data"]["table"] == "kernels"
     ]
@@ -425,7 +429,9 @@ def test_devices_are_not_missing_when_no_kernels_are_read(
     with logs.recorded() as records:
         cta.compare(**run, aspects=["latency"], devices=[5], ranks=[0])
     assert not records.of("slice.missing")
-    assert records.of("slice.done")[0]["data"]["before"] == {"steps": 3}
+    assert records.of("slice.done")[0]["data"]["table_rows_before"] == {
+        "steps": 3
+    }
 
 
 def test_options_without_an_effect_are_a_warning(
@@ -534,7 +540,9 @@ def test_logging_reads_no_kernels_for_an_aspect_of_steps(
     cta.compare(**run)
     with logs.recorded() as records:
         cta.compare(**run, aspects=["steps_only"], max_steps=1)
-    assert records.of("slice.done")[0]["data"]["after"] == {"steps": 1}
+    assert records.of("slice.done")[0]["data"]["table_rows_after"] == {
+        "steps": 1
+    }
     assert {r["msg"] for r in records.of("table.read")} == {"table steps"}
 
 

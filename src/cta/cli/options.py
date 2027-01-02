@@ -301,7 +301,7 @@ def _logged_run(
             "cta %s ended with exit code %d",
             name,
             exit_code,
-            seconds=round(time.perf_counter() - start, 3),
+            dur_ms=round(1e3 * (time.perf_counter() - start), 3),
         )
         _drop_unread_stderr()
 

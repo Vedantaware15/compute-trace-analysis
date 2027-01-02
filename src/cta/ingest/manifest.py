@@ -280,7 +280,7 @@ def load_manifest(
         "manifest.loaded",
         "read the manifest",
         name=manifest_path.name,
-        groups=[group.label for group in groups],
+        labels=[group.label for group in groups],
         options=sorted(config_section),
         without_value=sorted(set(options) - set(config_section)),
     )

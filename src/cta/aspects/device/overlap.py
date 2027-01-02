@@ -234,7 +234,7 @@ class OverlapAspect(plugins.Aspect):
                     "overlap.metric_samples",
                     "samples behind each GPU metric",
                     group=group.label,
-                    samples=dict(n_samples),
+                    samples_by_metric=dict(n_samples),
                 )
             window_ns = sums_ns["window"] or 1.0
             scalars[group.label] = {

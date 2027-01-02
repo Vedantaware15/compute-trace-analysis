@@ -127,7 +127,7 @@ def _parse_timestamps_to_seconds(raw_timestamps: list[Any]) -> np.ndarray:
     cache.debug_note(
         "jtop.time_unit",
         "the unit of the times follows from their size",
-        seconds=seconds_per_unit,
+        seconds_per_unit=seconds_per_unit,
     )
     return (values - values[0]) * seconds_per_unit
 

@@ -122,7 +122,7 @@ def test_ranks_say_where_they_come_from(tmp_path: pathlib.Path) -> None:
         _write_json(tmp_path / "b_rank0.json", _kernel()),
         _write_json(tmp_path / "c.json", _kernel(rank=4)),
     )
-    assert notes["ranks.assigned"]["data"]["files"] == [
+    assert notes["ranks.assigned"]["data"]["file_ranks"] == [
         {"name": "a.json", "ranks": [2], "source": "trace"},
         {"name": "b_rank0.json", "ranks": [0], "source": "name"},
         {"name": "c.json", "ranks": [4], "source": "trace"},
@@ -227,7 +227,7 @@ def test_file_that_is_given_twice_is_read_with_a_warning(
     with pytest.warns(log.CtaWarning, match=r"1 rank\(s\) have more than one"):
         notes = _ingest(trace_format, trace, trace)
     assert _table(trace, table).height == 2 * once
-    assert len(notes["ranks.assigned"]["data"]["files"]) == 2
+    assert len(notes["ranks.assigned"]["data"]["file_ranks"]) == 2
 
 
 def _copy(path: pathlib.Path, name: str) -> pathlib.Path:
@@ -402,9 +402,10 @@ def test_nsys_says_which_export_it_reads(
     monkeypatch.setenv("PATH", f"{tools}:/usr/bin:/bin")
     monkeypatch.delenv("NSYS_PATH", raising=False)
     monkeypatch.delenv("NSYS", raising=False)
-    _install(tools, "nsys", f'cp "{ready}" "$6"')
+    _install(tools, "nsys", f'sleep 0.05; cp "{ready}" "$6"')
     export = _ingest("nsys", report)["nsys.export"]
-    assert set(export["data"]) == {"name", "tool", "seconds"}
+    assert export["data"]["dur_ms"] >= 50
+    assert set(export["data"]) == {"name", "tool", "dur_ms"}
     assert (export["data"]["name"], export["data"]["tool"]) == (
         "run.nsys-rep",
         "nsys",
@@ -438,9 +439,10 @@ def test_ncu_says_how_a_report_was_read(
     assert notes["ncu.sibling_csv"]["data"] == {"name": "gemm.csv"}
     assert notes["ncu.no_rules"]["msg"].startswith("1 of 1 file(s)")
 
-    _install(tools, "ncu", f'cat "{csv}"')
+    _install(tools, "ncu", f'sleep 0.05; cat "{csv}"')
     export = _ingest("ncu", report)["ncu.export"]
     assert export["data"]["tool"] == "ncu"
+    assert export["data"]["dur_ms"] >= 50
     assert "secret_folder" not in json.dumps(export)
 
 
@@ -520,7 +522,7 @@ def test_jax_notes_guessed_steps_and_what_it_drops(
     notes = _ingest("jax", trace)
     guessed = notes["jax.steps_guessed"]
     assert guessed["msg"].endswith("3 execution(s) of a module are the steps")
-    assert guessed["data"]["module"]
+    assert guessed["data"]["hlo_module"]
     assert notes["jax.no_xplane"]["data"] == {"names": ["h.trace.json.gz"]}
     jax.write_xplane(tmp_path / "h.xplane.pb")
     notes = _ingest("jax", trace, tmp_path / "h.xplane.pb")
@@ -649,7 +651,7 @@ def test_jtop_notes_times_and_power_it_lacks(
 def test_jtop_names_the_power_rail(tmp_path: pathlib.Path) -> None:
     notes = _ingest("jtop", jtop.write_trace(tmp_path / "t.json"))
     assert notes["jtop.power"]["data"] == {"rails": ["Power TOT"]}
-    assert notes["jtop.time_unit"]["data"] == {"seconds": 1e-9}
+    assert notes["jtop.time_unit"]["data"] == {"seconds_per_unit": 1e-9}
 
 
 def test_notes_come_back_from_the_cache(tmp_path: pathlib.Path) -> None:

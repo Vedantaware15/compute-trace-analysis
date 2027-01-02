@@ -585,8 +585,8 @@ def log_limits(
                     group=group.label,
                     trial=trial,
                     table=name,
-                    before=rows.height,
-                    after=left.height,
+                    rows_before=rows.height,
+                    rows_after=left.height,
                 )
         if not before:
             continue
@@ -594,8 +594,8 @@ def log_limits(
             "slice.done",
             "rows that the rank, device and step options leave",
             group=group.label,
-            before=dict(before),
-            after=dict(after),
+            table_rows_before=dict(before),
+            table_rows_after=dict(after),
         )
 
 

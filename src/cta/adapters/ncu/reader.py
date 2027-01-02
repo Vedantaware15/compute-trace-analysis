@@ -549,7 +549,7 @@ def _read_csv_text(path: pathlib.Path) -> str:
             "converted the report to CSV",
             name=path.name,
             tool=pathlib.Path(ncu_executable).name,
-            seconds=round(time.perf_counter() - start, 1),
+            dur_ms=round(1e3 * (time.perf_counter() - start), 3),
         )
         return completed.stdout
     return path.read_text(encoding="utf-8", errors="ignore")

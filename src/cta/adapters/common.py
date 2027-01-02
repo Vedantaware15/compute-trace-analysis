@@ -125,7 +125,7 @@ def note_ranks(
         "%d rank(s) in %d file(s)",
         len(numbers),
         len(placed),
-        files=[
+        file_ranks=[
             {"name": name, "ranks": sorted(own), "source": source}
             for (name, own), (*_, source) in zip(held, placed, strict=True)
         ],
@@ -224,7 +224,7 @@ def note_gpu_work(
         "%d step range(s)",
         steps.height,
         different_numbers=steps["step"].n_unique(),
-        ranks=steps["rank"].n_unique(),
+        rank_count=steps["rank"].n_unique(),
     )
     if unlaunched:
         cache.note(

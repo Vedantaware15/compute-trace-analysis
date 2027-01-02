@@ -419,13 +419,19 @@ def test_log_has_the_rows_of_a_trace_that_is_read_and_reused(
     main = [r["event"] for r in records if r["level"] == "info"]
     assert main == ["cache.miss", "ingest.read", "cache.hit"]
     ingested = records.data("ingest.read")
-    assert ingested["rows"] == records.data("cache.hit")["rows"] == {"demo": 2}
+    assert (
+        ingested["table_rows"]
+        == records.data("cache.hit")["table_rows"]
+        == {"demo": 2}
+    )
     assert ingested["dur_ms"] > 0
     entries = {r["data"]["entry"] for r in records if "entry" in r["data"]}
     key = records.of("cache.key")[0]["data"]
     assert entries == {key["digest"][:8]}
     assert key["adapter_version"] == "1.0"
-    assert [(f["name"], f["bytes"]) for f in key["files"]] == [("t.json", 7)]
+    assert [(f["name"], f["bytes"]) for f in key["file_details"]] == [
+        ("t.json", 7)
+    ]
     assert all(r["data"]["format"] == "fake" for r in records)
 
 
@@ -530,7 +536,7 @@ def test_damaged_table_is_logged_without_a_row_count(
     paths["demo"].write_bytes(b"no parquet")
     with logs.recorded() as records:
         assert store.get_or_ingest(_artifact(), _FailingAdapter()) == paths
-    assert records.data("cache.hit")["rows"] == {"demo": None}
+    assert records.data("cache.hit")["table_rows"] == {"demo": None}
 
 
 def test_lost_race_is_logged(tmp_path: pathlib.Path) -> None:
@@ -742,7 +748,7 @@ def test_notes_that_repeat_for_many_files_are_counted(
         ("fake.file", "info", "file 2"),
         ("notes.left_out", "info", "701 more notes of these kinds"),
     ]
-    events = records.data("notes.left_out")["events"]
+    events = records.data("notes.left_out")["count_by_event"]
     assert events["fake.file"] == 297
 
 

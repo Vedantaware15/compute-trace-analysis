@@ -326,7 +326,7 @@ def plot_command(
             "%d plot(s) drawn, %d skipped",
             drawn_count,
             len(skipped),
-            format=extension,
+            file_format=extension,
             skipped=skipped,
         )
         if not drawn_count:

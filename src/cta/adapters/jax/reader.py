@@ -830,7 +830,7 @@ def _infer_module_steps(
         "jax.steps_guessed",
         "no step markers, so %d execution(s) of a module are the steps",
         len(busiest_executions),
-        module=busiest_module,
+        hlo_module=busiest_module,
         other_modules=len(device_ns_by_module) - 1,
     )
     return [

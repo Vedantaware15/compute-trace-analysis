@@ -122,12 +122,12 @@ These options work with every command, before or after its name. The output on s
 With `-v`, a comparison of two traces takes 10 to 20 lines. These are some of the lines of `cta compare a b --max-steps 2 --gate mean_step_ms:5,p99_latency_ms:5 --allow-missing-gates -v`, without the time at the start:
 
 ```
-INFO    ingest.discovery: found traces source=a label=a files={"nsys":1} world_size={"nsys":1}
+INFO    ingest.discovery: found traces source=a label=a files_by_format={"nsys":1} world_size_by_format={"nsys":1}
 INFO    ingest.cache: not read from the cache group=a trial=0 format=nsys reason="the cache folder is new or empty" entry=c3cbe50d
 INFO    adapters.nsys.reader: 19 of 583 kernels and copies were launched outside every step group=a trial=0 format=nsys
-INFO    ingest.cache: ingest of 1 file(s) group=a trial=0 format=nsys entry=c3cbe50d rows={"kernels":583,"network_ops":1,"steps":40,"runtime":28,"osrt":0,"gpu_metrics":1501172,"runtime_calls":3225} dur_ms=1805.801
+INFO    ingest.cache: ingest of 1 file(s) group=a trial=0 format=nsys entry=c3cbe50d table_rows={"kernels":583,"network_ops":1,"steps":40,"runtime":28,"osrt":0,"gpu_metrics":1501172,"runtime_calls":3225} dur_ms=1805.801
 INFO    engine: running 4 of 14 aspect(s) selected=["latency","kernels","overlap","network"]
-INFO    analysis.step_slicing: rows that the rank, device and step options leave group=a before={"steps":40,"kernels":583,"network_ops":1} after={"steps":2,"kernels":30,"network_ops":0}
+INFO    analysis.step_slicing: rows that the rank, device and step options leave group=a table_rows_before={"steps":40,"kernels":583,"network_ops":1} table_rows_after={"steps":2,"kernels":30,"network_ops":0}
 INFO    gating: gate passed metric=mean_step_ms aspect=latency candidate=b baseline_mean=260.0864805 candidate_mean=180.7159765 regression_pct=-30.516966451856764 allowed_pct=5.0 lower_is_better=true direction=declared failed=false
 WARNING engine: gates not checked, because no aspect reports them metrics=["p99_latency_ms"]
 ```

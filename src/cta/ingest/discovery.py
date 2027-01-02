@@ -217,8 +217,12 @@ def _log_bundle(label: str, artifacts: dict[str, models.TraceArtifact]) -> None:
         "discover.bundle",
         "found traces",
         label=label,
-        files={name: len(item.paths) for name, item in artifacts.items()},
-        world_size={name: item.world_size for name, item in artifacts.items()},
+        files_by_format={
+            name: len(item.paths) for name, item in artifacts.items()
+        },
+        world_size_by_format={
+            name: item.world_size for name, item in artifacts.items()
+        },
     )
 
 

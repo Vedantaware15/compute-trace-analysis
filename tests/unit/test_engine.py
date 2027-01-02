@@ -897,7 +897,7 @@ def test_gate_without_a_change_raises_unless_allowed(
         compare(allow_missing_gates=False)
     with logs.recorded() as records:
         assert compare(allow_missing_gates=True).violations == []
-    assert records.data("gates.done")["not_checked"] == ["table_ms"]
+    assert records.data("gates.done")["unchecked_metrics"] == ["table_ms"]
     (detail,) = records.data("gates.unchecked")["details"]
     assert detail.startswith("'table_ms' (mock_table)")
 

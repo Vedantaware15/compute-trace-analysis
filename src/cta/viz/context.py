@@ -220,7 +220,9 @@ class DataContext:
         _log.debug(
             "plot.sources",
             "tables for the plots",
-            rows={name: df.height for name, df in self._raw_tables.items()},
+            table_rows={
+                name: df.height for name, df in self._raw_tables.items()
+            },
         )
 
     def available(self) -> list[str]:
@@ -286,9 +288,9 @@ class DataContext:
             _log.debug(
                 "plot.filtered",
                 "rows before and after the plot's options",
-                source=name,
-                before=n_rows,
-                after=table.height,
+                table=name,
+                rows_before=n_rows,
+                rows_after=table.height,
             )
         if table.is_empty():
             raise registry.NotApplicableError(

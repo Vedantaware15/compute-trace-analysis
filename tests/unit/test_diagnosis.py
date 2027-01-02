@@ -54,7 +54,7 @@ def test_log_says_that_a_share_of_two_aspects_is_replaced() -> None:
     assert record["level"] == "info"
     assert record["data"] == {
         "group": "a",
-        "shares": {"Compute": ["overlap", "critical_path"]},
+        "aspects_by_share": {"Compute": ["overlap", "critical_path"]},
     }
 
 

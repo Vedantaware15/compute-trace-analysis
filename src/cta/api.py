@@ -84,8 +84,8 @@ def _with_distinct_labels(
         _log.info(
             "groups.relabelled",
             "two inputs have the same label, so each got a number",
-            before=[group.label for group in groups],
-            after=[group.label for group in renamed],
+            old_labels=[group.label for group in groups],
+            new_labels=[group.label for group in renamed],
         )
     return renamed
 
@@ -208,8 +208,8 @@ def compare(
         _log.warning(
             "groups.label_count",
             "not as many labels as inputs; they are used in order",
-            labels=len(labels),
-            inputs=len(sources),
+            label_count=len(labels),
+            input_count=len(sources),
         )
     groups = [
         discovery.resolve_trial_group(

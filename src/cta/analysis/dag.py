@@ -479,7 +479,7 @@ def _global_edges(
             sends=int(links["is_send"].sum()),
             receives=int(links["is_recv"].sum()),
             linked=len(p2p_src),
-            ms={name: round(s * 1e3, 3) for name, s in timing.items()},
+            phase_ms={name: round(s * 1e3, 3) for name, s in timing.items()},
         )
     matched_send = np.full(indexed.height, -1, dtype=np.int64)
     matched_send[p2p_dst] = p2p_src

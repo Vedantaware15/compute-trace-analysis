@@ -100,16 +100,21 @@ def test_a_command_run_is_logged_from_setup_to_bundle(
         "program": pathlib.Path(sys.executable).name,
         "arguments": 4,
         "profiler_args": 0,
-        "out_dir": "out",
+        "out_dir_name": "out",
     }
-    assert records.data("profile.options")["options"] == {"builtins": False}
+    assert records.data("profile.options")["profiler_options"] == {
+        "builtins": False
+    }
     assert records.data("profile.folders")["out_dir"].endswith("/out")
     assert records.data("profile.command")["exit_code"] == 0
     assert records.data("profile.captures")["files"] == 1
-    assert records.data("profile.capture_files")["files"]["profile.pstats"] > 0
+    assert (
+        records.data("profile.capture_files")["file_bytes"]["profile.pstats"]
+        > 0
+    )
     assert records.data("profile.convert")["dur_ms"] > 0
     done = records.data("bundle.done")
-    assert done["rows"]["cpu_functions"] > 0
+    assert done["table_rows"]["cpu_functions"] > 0
     assert (done["raw_files"], done["old_files_removed"]) == (1, 0)
     assert "canary" not in str(records)
     events = [record["event"] for record in records]
@@ -230,7 +235,7 @@ def test_a_session_logs_its_steps(tmp_path: pathlib.Path) -> None:
     assert records.data("profile.setup")["program"] is None
     assert records.data("profile.steps") == {"steps": 3, "timed_by": "cta"}
     assert records.data("profile.captures")["files"] == 1
-    assert records.data("bundle.done")["rows"]["steps"] == 3
+    assert records.data("bundle.done")["table_rows"]["steps"] == 3
 
 
 @pytest.mark.parametrize("is_logged", [False, True])

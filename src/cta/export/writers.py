@@ -104,7 +104,7 @@ def write_report(
     written: dict[str, pathlib.Path] = {}
     for name in names:
         with _log.debug_span(
-            "export.write", "export", format=name, folder=out_dir
+            "export.write", "export", file_format=name, folder=out_dir
         ) as span:
             files = WRITERS[name](report, out_dir)
             span.set(files=len(files))

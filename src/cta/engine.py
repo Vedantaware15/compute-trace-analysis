@@ -71,8 +71,8 @@ def _log_run(
         _log.info(
             "run.plugins",
             "plugins from other packages",
-            adapters=adapters,
-            aspects=aspects,
+            plugin_adapters=adapters,
+            plugin_aspects=aspects,
         )
 
 
@@ -209,7 +209,7 @@ def _log_same_traces(
             _log.warning(
                 "ingest.same_trace",
                 "these have the same trace files",
-                trials=names,
+                trial_names=names,
             )
 
 
@@ -279,7 +279,7 @@ def _log_tables(
         "tables.shared",
         "tables that every trial has",
         shared=sorted(shared),
-        missing={
+        missing_trials={
             name: [trial for trial, paths in trials if name not in paths]
             for name in sorted(names - shared)
         },
@@ -505,8 +505,8 @@ def _log_gates(
             "%d of %d gate(s) failed",
             len(failed),
             len(config.gates),
-            failed=failed,
-            not_checked=[*missing, *unchecked_metrics],
+            failed_metrics=failed,
+            unchecked_metrics=[*missing, *unchecked_metrics],
         )
 
 

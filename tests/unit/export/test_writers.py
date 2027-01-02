@@ -96,7 +96,7 @@ def test_log_says_which_plots_are_missing_from_an_export(
     assert "requires 'roofline' aspect" in reasons["roofline"]
     assert not records.of("plot.failed")
     exports = [record["data"] for record in records.of("export.write")]
-    assert [(data["format"], data["files"]) for data in exports] == [
+    assert [(data["file_format"], data["files"]) for data in exports] == [
         ("json", 1),
         ("png", len(plots)),
     ]
@@ -111,7 +111,7 @@ def test_log_says_which_plots_are_missing_from_an_export(
     assert set(written) - set(rest) == {"json", "png:topk"}
     (record,) = records.of("plot.failed")
     assert record["level"] == "warning"
-    assert record["data"] == {"kind": "topk", "error": "bad axis"}
+    assert record["data"] == {"kind": "topk", "reason": "bad axis"}
     assert "topk" in records.data("plot.done")["skipped"]
     assert records.of("plot.done")[0]["msg"] == (
         f"{len(plots) - 1} plot(s) drawn, {len(reasons) + 1} skipped"

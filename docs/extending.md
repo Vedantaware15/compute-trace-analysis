@@ -47,6 +47,7 @@ The first argument is the name of the event. Keep it the same when you reword th
 - In an adapter, log what you guessed or left out with `cta.ingest.cache.note("my_format.steps_guessed", "no step markers, so %d ranges are the steps", count)`. It is logged like `_log.info`, saved with the cached tables, and logged again when they come from the cache. `cache.debug_note` does the same for details. Call both from the thread that runs `ingest`. Of each event, CTA logs the first 3 notes per trace (20 for details) and counts the rest.
 - CTA repeats only `cache.warn` and the notes. What `ingest` logs with `_log` or `log.warn` is missing when the tables come from the cache.
 - For any other warning, call `log.warn("my_format.clamped", "%d negative durations became 0", count)`. It raises a `cta.log.CtaWarning`, which `cta` prints as one line, and writes it to the log if a session is open.
+- Give a field the same type and unit wherever you use its name, so that a log can be loaded as one table. In CTA's own records, `rows` and `files` are always numbers, and a time in milliseconds ends in `_ms`.
 - Log once per file or table, with counts. A call for every event slows a trace down.
 - Pass names from a trace as arguments or fields, never inside the message text.
 - The `start` method of a profiler can log. What `stop` logs is lost when `cta profile` runs the profiler inside the user's program, so log that in `convert`.

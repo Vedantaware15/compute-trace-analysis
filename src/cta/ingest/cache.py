@@ -280,7 +280,11 @@ def notes_of(adapter: plugins.TraceAdapter) -> Iterator[list[dict[str, Any]]]:
                 "notes.left_out",
                 "%d more notes of these kinds",
                 (notes.left_out.total(),),
-                {"events": {e: n for (_, e), n in notes.left_out.items()}},
+                {
+                    "count_by_event": {
+                        e: n for (_, e), n in notes.left_out.items()
+                    }
+                },
             )
     finally:
         _NOTES.reset(token)
@@ -427,7 +431,9 @@ class CacheStore:
                     digest=digest,
                     adapter_version=adapter.version,
                     world_size=artifact.world_size,
-                    files=_describe_files([*artifact.paths, *referenced]),
+                    file_details=_describe_files(
+                        [*artifact.paths, *referenced]
+                    ),
                 )
         with self._lock_for(digest):
             target_dir = self.entry_dir(digest)
@@ -439,7 +445,7 @@ class CacheStore:
                         "cache.hit",
                         "read from the cache",
                         entry=digest[:8],
-                        rows=_row_counts(cached_paths),
+                        table_rows=_row_counts(cached_paths),
                     )
                 _repeat_notes(adapter, notes)
                 for message in messages:
@@ -473,7 +479,7 @@ class CacheStore:
                 ):
                     ingested_paths = adapter.ingest(artifact, stage_dir)
                     if _log.is_enabled(logging.INFO):
-                        span.set(rows=_row_counts(ingested_paths))
+                        span.set(table_rows=_row_counts(ingested_paths))
                 entry, _ = _read_entry(target_dir)
                 if entry is not None:
                     _log.debug(

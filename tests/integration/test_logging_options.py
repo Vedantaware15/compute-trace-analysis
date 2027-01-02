@@ -13,6 +13,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 from typing import Any
 import warnings
 
@@ -267,6 +268,21 @@ def test_log_file_works_before_and_after_the_command(
         assert (result.exit_code, result.stderr) == (0, "")
     assert _events(path) == ["run.start", "run.end"] * 4
     assert not (tmp_path / "other.jsonl").exists()
+
+
+def test_time_of_a_run_is_in_milliseconds(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cta.ingest import cache
+
+    def status(self: cache.CacheStore) -> dict[str, int]:
+        time.sleep(0.05)
+        return {"entries": 0, "bytes": 0}
+
+    monkeypatch.setattr(cache.CacheStore, "status", status)
+    path = tmp_path / "run.jsonl"
+    _runner.invoke(cli_app.app, ["cache", "status", "--log-file", str(path)])
+    assert logs.read(path).data("run.end")["dur_ms"] >= 50
 
 
 def test_help_and_version_create_no_log_file(tmp_path: pathlib.Path) -> None:
@@ -789,7 +805,7 @@ def test_command_line_options_that_replace_the_manifest_are_logged(
     records = logs.read(path)
     assert records.data("manifest.loaded") == {
         "name": "sweep.yaml",
-        "groups": ["group_0", "group_1"],
+        "labels": ["group_0", "group_1"],
         "options": ["warmup_steps"],
         "without_value": ["max_steps"],
     }
@@ -819,9 +835,9 @@ def test_plot_command_logs_what_it_draws_and_skips(
     assert records.data("plot.options_unused") == {"options": ["tpo"]}
     filtered = [record["data"] for record in records.of("plot.filtered")]
     assert filtered
-    assert all(data["before"] > data["after"] for data in filtered)
-    sources = records.data("plot.sources")["rows"]
-    assert {data["before"] for data in filtered} <= set(sources.values())
+    assert all(data["rows_before"] > data["rows_after"] for data in filtered)
+    sources = records.data("plot.sources")["table_rows"]
+    assert {data["rows_before"] for data in filtered} <= set(sources.values())
     built = {r["data"]["kind"] for r in records.of("plot.build")}
     assert drawn <= built
     files = {r["data"]["file"] for r in records.of("plot.draw")}

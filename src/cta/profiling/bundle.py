@@ -332,7 +332,9 @@ def write_canonical_bundle(
     _log.info(
         "bundle.done",
         "wrote the bundle",
-        rows={name: entry["rows"] for name, entry in manifest_tables.items()},
+        table_rows={
+            name: entry["rows"] for name, entry in manifest_tables.items()
+        },
         raw_files=len(raw_paths),
         old_files_removed=len(stale_tables) + len(old_raw),
         world_size=world_size,

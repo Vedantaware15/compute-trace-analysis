@@ -146,12 +146,12 @@ def _log_setup(
         program=_program_name(command) if command else None,
         arguments=len(command) - 1 if command else None,
         profiler_args=len(ctx.profiler_args),
-        out_dir=out_dir.name,
+        out_dir_name=out_dir.name,
     )
     _log.debug(
         "profile.options",
         "the options given",
-        options=ctx.options,
+        profiler_options=ctx.options,
         sidecar_options=sidecar_options,
     )
     _log.debug(
@@ -198,7 +198,7 @@ def _log_captures(raw_dir: pathlib.Path) -> None:
     _log.debug(
         "profile.capture_files",
         "the first files, with their size in bytes",
-        files=dict(itertools.islice(bytes_by_name.items(), 10)),
+        file_bytes=dict(itertools.islice(bytes_by_name.items(), 10)),
     )
 
 

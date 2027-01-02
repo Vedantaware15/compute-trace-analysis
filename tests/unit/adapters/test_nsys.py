@@ -513,7 +513,7 @@ def test_ranks_in_the_log_are_those_of_the_tables(
     with logs.recorded() as records:
         tables = _ingest(paths, tmp_path / "out")
     assert sorted(set(tables["kernels"]["rank"])) == [0, 1, 4, 5]
-    assert records.data("ranks.assigned")["files"] == [
+    assert records.data("ranks.assigned")["file_ranks"] == [
         {"name": "rank0.sqlite", "ranks": [0, 1], "source": "name"},
         {"name": "rank2.sqlite", "ranks": [4, 5], "source": "name"},
     ]

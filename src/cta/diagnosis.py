@@ -81,7 +81,7 @@ def _log_regime(
             "diagnosis.shares_replaced",
             "several aspects report these time shares; the last one counts",
             group=group_label,
-            shares=repeated,
+            aspects_by_share=repeated,
         )
     _log.debug(
         "diagnosis.regime",

@@ -237,8 +237,8 @@ def test_log_says_what_was_found(tmp_path: pathlib.Path) -> None:
     assert records.data("discover.bundle") == {
         "source": "run",
         "label": "nightly",
-        "files": {"kineto": 2},
-        "world_size": {"kineto": 2},
+        "files_by_format": {"kineto": 2},
+        "world_size_by_format": {"kineto": 2},
     }
     metadata = records.data("discover.metadata")
     assert metadata["keys"] == ["label", "owner"]

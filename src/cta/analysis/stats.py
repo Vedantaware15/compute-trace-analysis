@@ -440,9 +440,9 @@ def _log_matches(
         "%d of %d name(s) are in every group",
         shared,
         merged.height,
-        names=key_column,
-        values=value_column,
-        rows={
+        key_column=key_column,
+        value_column=value_column,
+        rows_by_group={
             label: table.height
             for label, table in zip(group_labels, group_tables, strict=True)
         },
