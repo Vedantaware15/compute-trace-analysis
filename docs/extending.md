@@ -46,6 +46,7 @@ The first argument is the name of the event. Keep it the same when you reword th
 - For any other warning, call `log.warn("my_format.clamped", "%d negative durations became 0", count)`. It raises a `cta.log.CtaWarning`, which `cta` prints as one line, and writes it to the log if a session is open.
 - Log once per file or table, with counts. A call for every event slows a trace down.
 - Pass names from a trace as arguments or fields, never inside the message text.
+- The `start` method of a profiler can log. What `stop` logs is lost when `cta profile` runs the profiler inside the user's program, so log that in `convert`.
 - Don't log command lines, environment variables or host names. People attach logs to public issues.
 - Don't `yield` inside a span or `log.fields`. The records of the caller would get the wrong span or fields.
 - CTA adds `group`, `trial` and `format` to what an adapter logs during an analysis, and `aspect` to what an aspect logs.

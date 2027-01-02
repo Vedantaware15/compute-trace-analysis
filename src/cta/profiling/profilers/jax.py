@@ -8,9 +8,12 @@ import dataclasses
 import importlib
 from typing import Any
 
+from cta import log
 from cta import plugins
 from cta.profiling import _inproc_runner
 from cta.profiling import base
+
+_log = log.get_logger(__name__)
 
 
 @dataclasses.dataclass
@@ -89,10 +92,13 @@ class JaxProfiler:
     ) -> dict[str, base.TableOutput]:
         """Converts captured JAX/XProf trace files via ``JaxAdapter``."""
         adapter = plugins.ADAPTERS["jax"]
-        matched = sorted(
-            path
-            for path in ctx.raw_dir.rglob("*")
-            if path.is_file() and adapter.detect(path)
+        files = [path for path in ctx.raw_dir.rglob("*") if path.is_file()]
+        matched = sorted(path for path in files if adapter.detect(path))
+        _log.debug(
+            "jax.captures",
+            "the files of JAX, and how many CTA reads",
+            files=len(files),
+            read=len(matched),
         )
         if not matched:
             raise FileNotFoundError(

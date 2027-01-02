@@ -385,7 +385,11 @@ def test_arguments_of_a_profiled_program_are_not_logged(
         env={"SECRET": "canary"},
     )
     assert result.returncode == 3
-    assert _events(path) == ["run.start", "run.error", "run.end"]
+    events = _events(path)
+    assert (events[0], events[-2:]) == ("run.start", ["run.error", "run.end"])
+    assert {"profile.setup", "profile.command", "bundle.discarded"} < set(
+        events
+    )
     assert "ProfileCommandError" in path.read_text()
     assert "canary" not in path.read_text()
     logged = [s for s in result.stderr.splitlines() if "cli.options: " in s]

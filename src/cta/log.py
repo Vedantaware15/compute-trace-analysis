@@ -23,6 +23,7 @@ import numbers
 import os
 import pathlib
 import re
+import signal
 import sys
 import threading
 import time
@@ -287,24 +288,27 @@ class Session:
     Attributes:
         run_id: Id that every record of the session carries.
         file: The log file, if there is one.
+        levels: What the session prints: the level of each logger name.
     """
 
     def __init__(
         self,
         handlers: tuple[_SafeHandler, ...],
-        level: int,
+        levels: Mapping[str, int],
         file: pathlib.Path | None,
+        run_id: str,
     ) -> None:
         """Attaches the handlers; use :func:`configure` instead."""
-        self.run_id = os.urandom(6).hex()
+        self.run_id = run_id
         self.file = file
+        self.levels = levels
         self._handlers = handlers
         self._closed = False
         root = logging.getLogger(_ROOT)
         self._saved = (root.level, root.propagate)
         for handler in handlers:
             root.addHandler(handler)
-        root.setLevel(level)
+        root.setLevel(logging.DEBUG if file else min(levels.values()))
         # Otherwise logging.basicConfig() would print every record again.
         root.propagate = False
 
@@ -485,25 +489,126 @@ def configure(
             or holds something other than a CTA log.
         OSError: ``file`` cannot be opened.
     """
+    path = None if file is None else pathlib.Path(file).absolute()
+    return _open_session(
+        _ConsoleHandler(), parse_levels(levels), path, os.urandom(6).hex()
+    )
+
+
+def child_settings() -> dict[str, Any] | None:
+    """Returns what a child process needs to log like the open session.
+
+    Returns:
+        JSON values for :func:`joined_session`, or None without a session.
+    """
+    session = _session
+    if session is None:
+        return None
+    return {
+        "levels": dict(session.levels),
+        "file": str(session.file) if session.file else None,
+        "run": session.run_id,
+    }
+
+
+@contextlib.contextmanager
+def joined_session(settings: object) -> Iterator[None]:
+    """Logs to the session of the parent process inside the block.
+
+    This is for a process that CTA starts to run a user's program in. CTA
+    must not disturb that program, so settings that are wrong or missing do
+    not raise: nothing is logged then, also not to handlers the program has
+    set up. What the program did to logging is undone for the block.
+
+    Args:
+        settings: What :func:`child_settings` returned in the parent.
+
+    Yields:
+        Nothing.
+    """
+    with _unblocked():
+        session = _join(settings)
+        try:
+            yield
+        finally:
+            session.close()
+
+
+def _join(settings: object) -> Session:
+    levels = {_ROOT: _LEVELS["off"]}
+    path = None
+    run_id = ""
+    if isinstance(settings, Mapping):
+        with contextlib.suppress(Exception):
+            found = {str(k): int(v) for k, v in settings["levels"].items()}
+            file = settings["file"]
+            levels, path, run_id = (
+                {_ROOT: found[_ROOT], **found},
+                None if file is None else pathlib.Path(file),
+                str(settings["run"]),
+            )
+    console = _DescriptorHandler()
+    try:
+        return _open_session(console, levels, path, run_id)
+    except (OSError, ValueError) as exc:
+        with contextlib.suppress(OSError):
+            _write_all(
+                2, _one_line(f"warning: the log file is not used: {exc}")
+            )
+        return _open_session(console, levels, None, run_id)
+
+
+@contextlib.contextmanager
+def _unblocked() -> Iterator[None]:
+    """Lifts what a program did that would stop CTA's records or its exit."""
+    manager = logging.root.manager
+    threshold = manager.disable
+    factory = logging.getLogRecordFactory()
+    disabled = [
+        logger
+        for name, logger in list(manager.loggerDict.items())
+        if isinstance(logger, logging.Logger)
+        and logger.disabled
+        and f"{name}.".startswith(f"{_ROOT}.")
+    ]
+    on_pipe = None
+    # By default, a reader of stderr that has gone kills the process.
+    with contextlib.suppress(ValueError):
+        on_pipe = signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    logging.disable(logging.NOTSET)
+    logging.setLogRecordFactory(logging.LogRecord)
+    for logger in disabled:
+        logger.disabled = False
+    try:
+        yield
+    finally:
+        for logger in disabled:
+            logger.disabled = True
+        logging.setLogRecordFactory(factory)
+        logging.disable(threshold)
+        if on_pipe is not None:
+            signal.signal(signal.SIGPIPE, on_pipe)
+
+
+def _open_session(
+    console: _SafeHandler,
+    levels: Mapping[str, int],
+    path: pathlib.Path | None,
+    run_id: str,
+) -> Session:
     global _session
-    level_by_name = parse_levels(levels)
-    console = _ConsoleHandler()
     console.setFormatter(_TextFormatter())
-    console.addFilter(_LevelFilter(level_by_name))
+    console.addFilter(_LevelFilter(levels))
     console.addFilter(lambda record: record.name != _WARNINGS)
     handlers: tuple[_SafeHandler, ...] = (console,)
-    level = min(level_by_name.values())
-    path = None
-    if file is not None:
-        path = pathlib.Path(file).absolute()
+    if path is not None:
         file_handler = _FileHandler(path)
         file_handler.setFormatter(_JsonFormatter())
         handlers = (console, file_handler)
-        level = logging.DEBUG
     with _session_lock:
         if _session is not None:
             _session.close()
-        _session = Session(handlers, level, path)
+        _session = Session(handlers, levels, path, run_id)
         return _session
 
 
@@ -569,6 +674,17 @@ class _ConsoleHandler(_SafeHandler):
         sys.stderr.write(f"{line}\n")
 
 
+class _DescriptorHandler(_SafeHandler):
+    """Writes to stderr past ``sys.stderr``, which a program can replace.
+
+    Text that stays in the buffer of ``sys.stderr`` because its reader has
+    gone would also turn the exit code of the process into 120.
+    """
+
+    def _write(self, line: str) -> None:
+        _write_all(2, line)
+
+
 class _FileHandler(_SafeHandler):
     """Appends each record with one write, so processes can share a file."""
 
@@ -593,9 +709,7 @@ class _FileHandler(_SafeHandler):
         # logging.shutdown() in a profiled script closes every handler.
         if self._fd is None:
             self._fd = _open_log_file(self._path)
-        data = f"{line}\n".encode()
-        while data:
-            data = data[os.write(self._fd, data) :]
+        _write_all(self._fd, line)
 
     def _report(self, exc: Exception) -> None:
         with contextlib.suppress(Exception):
@@ -614,7 +728,8 @@ class _TextFormatter(logging.Formatter):
             f"{source}: {_message(record)}",
         ]
         for name, value in getattr(record, "cta_fields", {}).items():
-            parts.append(f"{name}={_field_text(value)}")
+            if value is not None:
+                parts.append(f"{name}={_field_text(value)}")
         if record.exc_info and record.exc_info[1] is not None:
             exc = record.exc_info[1]
             parts.append(f"({type(exc).__name__}: {_clean(exc)})")
@@ -646,6 +761,12 @@ class _JsonFormatter(logging.Formatter):
             text = _shorten_home(self.formatException(record.exc_info))
             document["exc"] = _encodable(text[-_MAX_TRACEBACK:])
         return orjson.dumps(document).decode()
+
+
+def _write_all(fd: int, line: str) -> None:
+    data = f"{line}\n".encode()
+    while data:
+        data = data[os.write(fd, data) :]
 
 
 def _open_log_file(path: pathlib.Path) -> int:

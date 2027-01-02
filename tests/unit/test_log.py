@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import threading
@@ -738,6 +739,80 @@ def test_processes_can_share_a_log_file(tmp_path: pathlib.Path) -> None:
     assert len({record["pid"] for record in records}) == 4
 
 
+def test_empty_fields_are_only_in_the_file(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "run.jsonl"
+    with log.configure("info", file=path):
+        _logger.info("site", "text", a=None, b=0)
+    assert capsys.readouterr().err.endswith("text b=0\n")
+    assert _records(path)[0]["data"] == {"a": None, "b": 0}
+
+
+def test_a_process_without_a_session_has_no_settings() -> None:
+    assert log.child_settings() is None
+
+
+@pytest.mark.parametrize("spec", ["debug", "off,ingest=info"])
+def test_a_joined_session_logs_like_its_parent(
+    spec: str, tmp_path: pathlib.Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "run.jsonl"
+    with log.configure(spec, file=path) as parent:
+        settings = json.loads(json.dumps(log.child_settings()))
+        _logger.info("parent", "text")
+    printed = capfd.readouterr().err
+    with log.joined_session(settings):
+        _logger.info("child", "text")
+        log.get_logger("cta.engine").info("other", "other")
+    joined = capfd.readouterr().err.splitlines()
+    assert joined[0].split(" ", 1)[1] == printed.strip().split(" ", 1)[1]
+    assert len(joined) == (2 if spec == "debug" else 1)
+    records = _records(path)
+    assert [r["event"] for r in records] == ["parent", "child", "other"]
+    assert {r["run"] for r in records} == {parent.run_id}
+
+
+@pytest.mark.parametrize("settings", [None, {"levels": {"cta": 10}}])
+def test_a_joined_session_puts_everything_back(
+    settings: object, capfd: pytest.CaptureFixture[str]
+) -> None:
+    class _Record(logging.LogRecord):
+        pass
+
+    def state() -> list[object]:
+        return [
+            logging.root.manager.disable,
+            _logger.std.disabled,
+            logging.getLogRecordFactory(),
+            signal.getsignal(signal.SIGPIPE),
+        ]
+
+    before = state()
+    others = logging.StreamHandler()
+    logging.getLogger().addHandler(others)
+    try:
+        logging.disable(logging.ERROR)
+        _logger.std.disabled = True
+        logging.setLogRecordFactory(_Record)
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        changed = state()
+        assert all(a != b for a, b in zip(before, changed, strict=True))
+        with pytest.raises(KeyError), log.joined_session(settings):
+            assert state()[:3] == [0, False, logging.LogRecord]
+            assert state()[3] == signal.SIG_IGN
+            _logger.warning("site", "text")
+            raise KeyError
+        assert state() == changed
+    finally:
+        logging.getLogger().removeHandler(others)
+        logging.disable(before[0])  # type: ignore[arg-type]
+        _logger.std.disabled = False
+        logging.setLogRecordFactory(before[2])  # type: ignore[arg-type]
+        signal.signal(signal.SIGPIPE, before[3])  # type: ignore[arg-type]
+    assert capfd.readouterr().err == ""
+
+
 _NOTE_CALLS = ("note", "debug_note")
 
 
@@ -771,4 +846,4 @@ def test_log_calls_in_cta_follow_the_rules() -> None:
                 inside = [type(n) for s in block.body for n in ast.walk(s)]
                 assert ast.Yield not in inside, f"{path.name}:{block.lineno}"
                 assert ast.YieldFrom not in inside, path.name
-    assert found > 120
+    assert found > 200

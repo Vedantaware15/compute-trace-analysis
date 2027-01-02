@@ -13,8 +13,11 @@ from typing import Any
 
 import orjson
 
+from cta import log
 from cta import plugins
 from cta.profiling import base
+
+_log = log.get_logger(__name__)
 
 
 @dataclasses.dataclass
@@ -124,6 +127,13 @@ class JtopProfiler:
         """Stops the background sampler and flushes captured JSON samples."""
         state.stop_event.set()
         state.thread.join(timeout=5.0)
+        _log.info(
+            "jtop.samples",
+            "the samples of jtop",
+            samples=len(state.samples),
+            error=type(state.error).__name__ if state.error else None,
+            still_running=state.thread.is_alive(),
+        )
         if state.samples:
             state.output_path.write_bytes(
                 orjson.dumps(
