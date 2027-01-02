@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A mistyped `--opt`, such as `--opt tracee=cuda`, was ignored without a word, so a long capture ran with the wrong settings. CTA now warns before the run and lists the options of the profiler. This also applies to `--sidecar-opt`, `cta.profile` and `cta.profile_command`. A profiler plugin can list its options in `option_names`; without a list it is not checked (#177).
+
 - When a profiler in `with cta.profile(..., keep_raw=True)` failed to stop and the folder already held a `raw` folder, the raw files were saved twice, in two `failed_` folders. They are now saved once (#177).
 
 - When `cta compare` got `--gate` more than once, only the last one counted, so a regression that an earlier gate should have caught passed with exit code 0. Every `--gate` now counts, and each can still hold several gates separated by commas. Two different limits for the same metric, also in one list, are now an error. Before, the last one won (#177).

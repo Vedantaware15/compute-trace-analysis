@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import inspect
 import os
 import pathlib
+import re
 import sys
 import types
 from typing import Any
+import warnings
 
 import polars as pl
 import pytest
 
 import cta
+from cta import log
+from cta import plugins
 from cta.profiling import _inproc_runner
 from cta.profiling import base
 from cta.profiling import recorder as recorder_mod
@@ -20,6 +25,7 @@ from cta.profiling import runner
 from cta.profiling.profilers import jax as jax_prof
 from cta.profiling.profilers import jtop as jtop_prof
 from cta.profiling.profilers import kineto as kineto_prof
+from cta.profiling.profilers import nsys as nsys_prof
 from cta.profiling.profilers import perf as perf_prof
 from cta.profiling.profilers import tensorrt as trt_prof
 from tests._fixtures import jax as jax_fixture
@@ -287,6 +293,74 @@ def test_only_tables_that_differ_are_called_dropped(
     assert [r["data"]["tables"] for r in dropped] == [["steps"], ["steps"]]
     assert "recorder" in dropped[0]["msg"]
     assert "sidecar" in dropped[1]["msg"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "chakra",
+        "cprofile",
+        "jax",
+        "jtop",
+        "kineto",
+        "ncu",
+        "nsys",
+        "perf",
+        "tensorrt",
+    ],
+)
+def test_profilers_list_the_options_they_read(name: str) -> None:
+    profiler: Any = plugins.PROFILERS[name]
+    source = inspect.getsource(sys.modules[type(profiler).__module__])
+    read = set(re.findall(r'options\.get\(\s*"(\w+)"', source))
+    if "find_tool(" in source:
+        read.add("executable")
+    documented = re.findall(
+        r"^        (\w+): ", inspect.getdoc(type(profiler)) or "", re.M
+    ) or re.findall(r"^    (\w+): ", inspect.getdoc(type(profiler)) or "", re.M)
+    assert set(profiler.option_names) == read == set(documented)
+    assert len(set(profiler.option_names)) == len(profiler.option_names)
+
+
+@pytest.mark.parametrize("as_session", [False, True])
+def test_unknown_options_give_one_warning_each(
+    as_session: bool, tmp_path: pathlib.Path
+) -> None:
+    options: dict[str, Any] = {
+        "out_dir": tmp_path / "out",
+        "options": {"bultins": True, "set": 1, "builtins": True},
+        "sidecar": "jtop",
+        "sidecar_options": {"sampler": lambda: {"GPU": 1.0}, "intervall": 1},
+    }
+    with pytest.warns(log.CtaWarning) as caught:
+        if as_session:
+            with cta.profile("cprofile", **options):
+                pass
+        else:
+            cta.profile_command("cprofile", _PASS, **options)
+    assert sorted(str(w.message) for w in caught) == [
+        "cprofile has no option 'bultins' or 'set', so it is ignored (its "
+        "options are builtins)",
+        "jtop has no option 'intervall', so it is ignored (its options are "
+        "interval_s, sampler)",
+    ]
+    assert {w.filename for w in caught} == {__file__}
+
+
+def test_options_are_only_checked_if_the_class_lists_them() -> None:
+    class _Plugin:
+        name = "plugin"
+
+    class _ReadsMore(nsys_prof.NsysProfiler):
+        pass
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for profiler in (_Plugin(), _ReadsMore()):
+            base.warn_about_unknown_options(profiler, {"x": 1})  # type: ignore[arg-type]
+        base.warn_about_unknown_options(plugins.PROFILERS["chakra"], {})
+    with pytest.warns(log.CtaWarning, match=r"'x', so it is ignored \(it has"):
+        base.warn_about_unknown_options(plugins.PROFILERS["chakra"], {"x": 1})
 
 
 def test_tool_is_looked_up_in_order(

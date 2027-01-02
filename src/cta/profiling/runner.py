@@ -287,6 +287,8 @@ class ProfileSession:
                     f"Profiler '{_profiler_name(sidecar)}' does not support "
                     "sidecar mode."
                 )
+            base.warn_about_unknown_options(sidecar, self._sidecar_options)
+        base.warn_about_unknown_options(primary, self._options)
 
         primary_name = _profiler_name(primary)
         out_dir, existed_before = bundle_mod.resolve_out_dir(
@@ -654,6 +656,9 @@ def profile_command(
 
     opts = dict(options or {})
     sc_opts = dict(sidecar_options or {})
+    base.warn_about_unknown_options(primary, opts)
+    if sidecar_obj is not None:
+        base.warn_about_unknown_options(sidecar_obj, sc_opts)
     resolved_out_dir, existed_before = bundle_mod.resolve_out_dir(
         out_dir,
         profiler=primary_name,

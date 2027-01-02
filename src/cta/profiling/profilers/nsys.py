@@ -25,6 +25,14 @@ class NsysProfiler:
     name = "nsys"
     version = "1.0"
     modes = ("subprocess",)
+    option_names = (
+        "trace",
+        "export_sqlite",
+        "sample",
+        "gpu_metrics",
+        "cuda_memory",
+        "executable",
+    )
     description = "NVIDIA Nsight Systems timeline profiler (nsys profile)"
 
     def build_command(

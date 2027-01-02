@@ -108,6 +108,14 @@ class TensorRTProfiler:
     name = "tensorrt"
     version = "1.0"
     modes = ("subprocess",)
+    option_names = (
+        "times",
+        "profile",
+        "layer_info",
+        "profiling_verbosity",
+        "separate_profile_run",
+        "executable",
+    )
     description = (
         "NVIDIA TensorRT profiler via trtexec (timings, layers & fusion)"
     )

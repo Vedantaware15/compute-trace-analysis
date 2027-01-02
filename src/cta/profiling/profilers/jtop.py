@@ -76,6 +76,7 @@ class JtopProfiler:
     name = "jtop"
     version = "1.0"
     modes = ("sidecar",)
+    option_names = ("interval_s", "sampler")
     description = "Jetson jtop power, thermal & utilisation telemetry sidecar"
 
     def start(self, ctx: base.ProfilerContext) -> _JtopState:

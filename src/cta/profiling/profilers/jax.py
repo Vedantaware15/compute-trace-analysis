@@ -45,6 +45,7 @@ class JaxProfiler:
     name = "jax"
     version = "1.0"
     modes = ("inprocess", "subprocess")
+    option_names = ("create_perfetto_trace", "create_perfetto_link")
     description = "JAX / XProf profiler (jax.profiler)"
 
     def build_command(

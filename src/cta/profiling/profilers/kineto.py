@@ -107,6 +107,16 @@ class KinetoProfiler:
     name = "kineto"
     version = "1.0"
     modes = ("inprocess", "subprocess")
+    option_names = (
+        "activities",
+        "record_shapes",
+        "with_stack",
+        "profile_memory",
+        "wait",
+        "warmup",
+        "active",
+        "repeat",
+    )
     description = "PyTorch Kineto profiler (torch.profiler)"
 
     def build_command(

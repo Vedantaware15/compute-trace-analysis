@@ -25,6 +25,14 @@ class NcuProfiler:
     name = "ncu"
     version = "1.0"
     modes = ("subprocess",)
+    option_names = (
+        "set",
+        "csv",
+        "kernel_name",
+        "launch_skip",
+        "launch_count",
+        "executable",
+    )
     description = "NVIDIA Nsight Compute kernel profiler (ncu)"
 
     def build_command(

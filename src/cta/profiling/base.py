@@ -132,6 +132,30 @@ def find_tool(
     )
 
 
+def warn_about_unknown_options(
+    profiler: plugins.Profiler, options: Mapping[str, Any]
+) -> None:
+    """Warns about options that a profiler does not have, such as a typo.
+
+    Args:
+        profiler: The profiler. One whose class does not list its
+            ``option_names`` is not checked. A subclass can read more options
+            than its parent, so it needs a list of its own.
+        options: The options it was given.
+    """
+    known = vars(type(profiler)).get("option_names")
+    unknown = [] if known is None else sorted(set(options) - set(known))
+    if unknown:
+        log.warn(
+            "profile.unknown_option",
+            "%s has no option %s, so it is ignored (%s)",
+            getattr(profiler, "name", type(profiler).__name__),
+            " or ".join(f"'{name}'" for name in unknown),
+            f"its options are {', '.join(known)}" if known else "it has none",
+            stacklevel=4,
+        )
+
+
 def tag_rank(tables: Mapping[str, TableOutput]) -> dict[str, TableOutput]:
     """Moves the ranks of one profiler's tables to the launcher's place.
 

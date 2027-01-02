@@ -8,7 +8,7 @@
 cta profile cprofile -o runs/v1 -- python train.py
 ```
 
-This runs the command under a profiler and saves the result in a folder that every other command can read. `cta list` shows the other profilers, such as `nsys`, `kineto` and `tensorrt`. You can also skip this and give CTA traces you already have.
+This runs the command under a profiler and saves the result in a folder that every other command can read. `cta list` shows the other profilers, such as `nsys`, `kineto` and `tensorrt`. Options of a profiler go in `--opt`, for example `cta profile nsys --opt trace=cuda,nvtx -- python train.py`. If the profiler has no such option, CTA prints the ones it has before the run starts. You can also skip this and give CTA traces you already have.
 
 ## Trace formats
 

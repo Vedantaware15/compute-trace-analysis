@@ -19,6 +19,8 @@ my_format = "my_package.cta_format"
 
 CTA imports your module the first time it looks something up.
 
+A profiler can list the names of its options in a class attribute, `option_names = ("trace", "sample")`. `cta profile` then warns about an `--opt` that is not in the list.
+
 The interfaces are documented in [`src/cta/plugins.py`](../src/cta/plugins.py). [`src/cta/table_schemas.py`](../src/cta/table_schemas.py) has the tables that several formats share.
 
 ## Logging

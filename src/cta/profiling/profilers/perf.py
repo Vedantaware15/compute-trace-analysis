@@ -184,6 +184,7 @@ class PerfProfiler:
     name = "perf"
     version = "1.0"
     modes = ("subprocess",)
+    option_names = ("freq", "event", "call_graph", "executable")
     description = "Linux perf sampling CPU profiler (perf record + script)"
 
     def build_command(
