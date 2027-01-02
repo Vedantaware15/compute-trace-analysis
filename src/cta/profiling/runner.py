@@ -376,7 +376,8 @@ class ProfileSession:
             self._start_ns = time.perf_counter_ns()
         except BaseException:
             if sidecar_started and sidecar is not None and sidecar_ctx:
-                _stop_after_error(sidecar, self._sidecar_state, sidecar_ctx)
+                with log.fields(**base.rank_fields()):
+                    _stop_after_error(sidecar, self._sidecar_state, sidecar_ctx)
             stage_tmp.cleanup()
             self._stage_tmp = None
             raise

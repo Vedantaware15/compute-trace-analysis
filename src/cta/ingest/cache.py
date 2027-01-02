@@ -295,13 +295,13 @@ def _repeat_notes(
     replace the fields that say which trace it is about.
     """
     logger = log.get_logger(str(type(adapter).__module__))
-    context = log.current_fields()
+    reserved = {*log.current_fields(), "exc_info"}
     for saved in notes:
         emit = logger.debug if saved["detail"] else logger.info
         fields = {
             name: value
             for name, value in saved["data"].items()
-            if name not in context
+            if name not in reserved
         } | {"from_cache": True}
         emit(saved["event"], "%s", saved["msg"], **fields)
 

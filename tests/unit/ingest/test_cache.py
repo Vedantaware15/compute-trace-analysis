@@ -702,7 +702,10 @@ def test_notes_from_someone_elses_cache_stay_harmless(
     forged["data"] = {**dict.fromkeys(context, "x"), "exc_info": True, "n": 1}
     _replace_notes(tmp_path, [forged | {"detail": False}])
     with logs.recorded() as records, log.fields(group="a", trial=0):
-        store.get_or_ingest(_artifact(), _NotingAdapter())
+        try:
+            raise ValueError
+        except ValueError:
+            store.get_or_ingest(_artifact(), _NotingAdapter())
     (record,) = records.of("x")
     assert record["data"] == {**context, "n": 1, "from_cache": True}
     assert "exc" not in record

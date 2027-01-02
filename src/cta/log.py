@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator, Mapping
 import contextlib
 import contextvars
 import datetime
+import fcntl
 import functools
 import itertools
 import logging
@@ -877,6 +878,10 @@ def _open_log_file(path: pathlib.Path) -> int:
     if path.exists() and not path.is_file():
         raise ValueError(f"The log file '{path}' is not a regular file.")
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+    if fd <= 2:
+        # Native code writes to 1 and 2 even if they were closed before.
+        low, fd = fd, fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
+        os.close(low)
     start = os.pread(fd, 64, 0)
     if start and not _LOG_FILE_START.match(start):
         os.close(fd)

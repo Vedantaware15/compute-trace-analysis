@@ -215,6 +215,30 @@ def test_log_lines_go_to_no_file_but_the_log(
         assert logs.read(tmp_path / "run.jsonl").of("inproc.end")
 
 
+@pytest.mark.parametrize("closes", ["2>&-", ">&-", ">&- 2>&-"])
+def test_output_of_native_code_stays_out_of_the_log(
+    closes: str, tmp_path: pathlib.Path, env: dict[str, str]
+) -> None:
+    (tmp_path / "lib" / "torch" / "__init__.py").write_text(
+        "import contextlib, os\n"
+        "for fd in (1, 2):\n"
+        "    with contextlib.suppress(OSError): os.write(fd, b'native\\n')\n"
+    )
+    (tmp_path / "train.py").touch()
+    command = [sys.executable, "-m", "cta", "profile", "kineto", "-o", "out"]
+    command += ["--log-file", "run.jsonl", "--", sys.executable, "train.py"]
+    completed = subprocess.run(
+        ["/bin/sh", "-c", f'exec "$@" {closes}', "sh", *command],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0
+    assert "native" not in (tmp_path / "run.jsonl").read_text().splitlines()
+    assert logs.read(tmp_path / "run.jsonl").of("inproc.end")
+
+
 _SETS_UP_LOGGING = """
 import logging, signal
 class Record(logging.LogRecord): pass

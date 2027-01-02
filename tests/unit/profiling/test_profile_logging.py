@@ -290,6 +290,25 @@ def test_a_session_that_fails_to_stop_discards_once(
     assert "canary" not in str(records)
 
 
+def test_sidecar_error_after_a_failed_start_has_the_rank(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: _Recorded, ctx: base.ProfilerContext) -> None:
+        raise KeyError
+
+    primary = _Recorded()
+    monkeypatch.setattr(primary, "start", types.MethodType(fail, primary))
+    monkeypatch.setenv("RANK", "1")
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    with (
+        logs.recorded() as records,
+        pytest.raises(KeyError),
+        cta.profile(primary, out_dir=tmp_path / "out", sidecar=_FailsToStop()),
+    ):
+        pass
+    assert records.data("profile.error_dropped")["rank"] == 1
+
+
 def test_captures_are_measured_in_megabytes(tmp_path: pathlib.Path) -> None:
     with (
         logs.recorded() as records,
