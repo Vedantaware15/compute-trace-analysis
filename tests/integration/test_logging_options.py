@@ -707,3 +707,32 @@ def test_command_line_options_that_replace_the_manifest_are_logged(
         "options": ["warmup_steps", "cache_dir"]
     }
     assert records.data("config.resolved")["warmup_steps"] == 2
+
+
+def test_plot_command_logs_what_it_draws_and_skips(
+    traces: list[str], tmp_path: pathlib.Path
+) -> None:
+    path = tmp_path / "run.jsonl"
+    command = ["plot", *traces, "--kind", "all", "--format", "svg"]
+    command += ["--out-dir", str(tmp_path / "figs"), "--log-file", str(path)]
+    command += ["-O", "rank=0", "-O", "labels=a", "-O", "tpo=3"]
+    result = _runner.invoke(cli_app.app, command)
+    assert result.exit_code == 0, result.output
+    records = logs.read(path)
+    drawn = {file.stem for file in (tmp_path / "figs").iterdir()}
+    done = records.data("plot.done")
+    assert records.of("plot.done")[0]["msg"].startswith(f"{len(drawn)} plot")
+    assert drawn
+    assert drawn.isdisjoint(done["skipped"])
+    reasons = {r["data"]["kind"] for r in records.of("plot.skipped")}
+    assert reasons == set(done["skipped"])
+    assert records.data("plot.options_unused") == {"options": ["tpo"]}
+    filtered = [record["data"] for record in records.of("plot.filtered")]
+    assert filtered
+    assert all(data["before"] > data["after"] for data in filtered)
+    sources = records.data("plot.sources")["rows"]
+    assert {data["before"] for data in filtered} <= set(sources.values())
+    built = {r["data"]["kind"] for r in records.of("plot.build")}
+    assert drawn <= built
+    files = {r["data"]["file"] for r in records.of("plot.draw")}
+    assert {pathlib.Path(file).stem for file in files} == drawn

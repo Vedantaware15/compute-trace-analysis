@@ -14,7 +14,7 @@ import dataclasses
 import logging
 import os
 import pathlib
-from typing import Literal
+from typing import Any, Literal
 
 from cta import cost
 from cta import diagnosis
@@ -23,6 +23,7 @@ from cta import log
 from cta import models
 from cta import plugins
 from cta.analysis import step_slicing
+from cta.aspects.distributed import graph_tables
 from cta.ingest import cache
 
 _log = log.get_logger(__name__)
@@ -174,9 +175,9 @@ def ingest_group_tables(
         merged = tables_by_group[gid][tidx]
         shared = [name for name in format_tables if name in merged]
         if shared:
-            _log.info(
+            _log.debug(
                 "tables.shadowed",
-                "using the tables of another format of this trial instead",
+                "the short names of these tables stand for another format",
                 group=label_by_id[gid],
                 trial=tidx,
                 format=fmt,
@@ -243,6 +244,40 @@ def _warn_about_ignored_warmup(
                         warmup_steps=config.warmup_steps,
                         steps_on_longest_rank=longest,
                     )
+
+
+def _log_formats(
+    groups: Sequence[models.TrialGroup],
+    tables: dict[str, list[dict[str, pathlib.Path]]],
+    needed: set[str],
+) -> None:
+    """Logs which format is used when a trial has a table in several."""
+    formats_by_table = {
+        "steps": step_slicing.TIMELINE_FORMATS,
+        "kernels": step_slicing.TIMELINE_FORMATS,
+        "network_ops": step_slicing.TIMELINE_FORMATS,
+        "nodes": graph_tables.FORMATS,
+    }
+    for group in groups:
+        trials_by_choice: dict[tuple[tuple[str, tuple[str, ...]], ...], Any]
+        trials_by_choice = {}
+        for index, table_paths in enumerate(tables[group.group_id]):
+            found = {
+                name: tuple(f for f in formats if f"{f}.{name}" in table_paths)
+                for name, formats in formats_by_table.items()
+                if name in needed
+            }
+            choice = tuple((n, f) for n, f in found.items() if len(f) > 1)
+            trials_by_choice.setdefault(choice, []).append(index)
+        for choice, trials in trials_by_choice.items():
+            if choice:
+                _log.info(
+                    "tables.chosen",
+                    "several formats have the same table; the first is used",
+                    group=group.label,
+                    trials=trials,
+                    formats=dict(choice),
+                )
 
 
 def common_tables(
@@ -563,6 +598,13 @@ def run_comparison(
                 f"Found formats: {formats_by_group}, "
                 f"common tables: {sorted(shared_tables)}"
             )
+        needed = {
+            table
+            for name in aspect_names
+            for table in getattr(plugins.ASPECTS[name], "required_tables", ())
+        }
+        _log_formats(group_tuple, tables, needed)
+        step_slicing.log_limits(group_tuple, tables, config, needed)
         _warn_about_ignored_warmup(group_tuple, tables, config)
         results = _run_aspects(aspect_names, group_tuple, tables, config)
 

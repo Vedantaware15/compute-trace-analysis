@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+import logging
 import math
 
 import numpy as np
 import polars as pl
 
+from cta import log
 from cta.analysis import _stats_math
+
+_log = log.get_logger(__name__)
 
 # Means closer to zero than this count as zero when dividing by them.
 _NEAR_ZERO = 1e-12
+
+# The network aspect can have hundreds of metrics.
+_MAX_LOGGED_METRICS = 5
 
 
 def _trial_summary(
@@ -251,6 +259,64 @@ def _reject_repeated_columns(
         )
 
 
+def _log_metrics(
+    metrics: Sequence[tuple[str, str, bool]],
+    group_labels: list[str],
+    group_trials: list[dict[str, list[float]]],
+    rows: Sequence[dict[str, object]],
+) -> None:
+    """Logs which metrics lack values or a test in a summary."""
+    if not _log.is_enabled(logging.INFO):
+        return
+    counts = {
+        metric: [len(trials.get(metric, ())) for trials in group_trials]
+        for metric, _, _ in metrics
+    }
+    for index, label in enumerate(group_labels):
+        names = [m for m, n in counts.items() if any(n) and not n[index]]
+        if names:
+            _log.info(
+                "stats.no_values",
+                "%d metric(s) show 0 for a group that has no values for them",
+                len(names),
+                group=label,
+                metrics=names[:_MAX_LOGGED_METRICS],
+            )
+    absent = [m for m, n in counts.items() if not any(n)]
+    if absent:
+        _log.debug(
+            "stats.metrics_left_out",
+            "metrics that no group has values for",
+            metrics=absent[:_MAX_LOGGED_METRICS],
+        )
+    if len(group_labels) != 2 or not rows:
+        return
+    untested = [row["metric"] for row in rows if row["p_welch"] is None]
+    if untested:
+        _log.debug(
+            "stats.no_test",
+            "no p-value for %d of %d metric(s), because a group has fewer "
+            "than two values",
+            len(untested),
+            len(rows),
+            metrics=untested[:_MAX_LOGGED_METRICS],
+        )
+    constant = [
+        row["metric"]
+        for row in rows
+        if row["p_welch"] is not None
+        and row["baseline_std"] == row["candidate_std"] == 0.0
+    ]
+    if constant:
+        _log.debug(
+            "stats.no_variance",
+            "%d metric(s) are the same in every trial of a group, so p is 0 "
+            "or 1",
+            len(constant),
+            metrics=constant[:_MAX_LOGGED_METRICS],
+        )
+
+
 def compare_scalar_metrics(
     metrics: list[tuple[str, str, bool]],
     group_labels: list[str],
@@ -332,6 +398,7 @@ def compare_scalar_metrics(
                 )
             )
 
+    _log_metrics(metrics, group_labels, group_trials, rows)
     if not rows:
         return pl.DataFrame({"metric": [], "unit": []})
     # Columns that may be null in every row would otherwise get the Null
@@ -353,6 +420,33 @@ def compare_scalar_metrics(
 def _column(table: pl.DataFrame, name: str) -> pl.Expr:
     """Returns the column with exactly this name; ``pl.col`` expands "*"."""
     return pl.lit(table[name])
+
+
+def _log_matches(
+    merged: pl.DataFrame,
+    group_labels: list[str],
+    group_tables: list[pl.DataFrame],
+    key_column: str,
+    value_column: str,
+) -> None:
+    """Logs how many names of a comparison table every group has."""
+    if len(group_labels) < 2 or not _log.is_enabled(logging.INFO):
+        return
+    has_value = [_column(merged, name).is_not_null() for name in group_labels]
+    shared = merged.select(pl.all_horizontal(has_value).sum()).item()
+    is_unmatched = not shared and all(t.height for t in group_tables)
+    (_log.info if is_unmatched else _log.debug)(
+        "stats.names_matched",
+        "%d of %d name(s) are in every group",
+        shared,
+        merged.height,
+        names=key_column,
+        values=value_column,
+        rows={
+            label: table.height
+            for label, table in zip(group_labels, group_tables, strict=True)
+        },
+    )
 
 
 def compare_entity_tables(
@@ -422,6 +516,7 @@ def compare_entity_tables(
 
     if merged is None or merged.is_empty():
         return pl.DataFrame({key_column: []})
+    _log_matches(merged, group_labels, group_tables, key_column, value_column)
 
     fill_nulls = [
         _column(merged, label).fill_null(0.0) for label in group_labels

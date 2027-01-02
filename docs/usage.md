@@ -118,26 +118,30 @@ cta compare a b --log-file run.jsonl             # every detail, in a file
 
 These options work with every command, before or after its name. The output on stdout stays the same, so `--format json` can still be piped.
 
-With `-v`, a comparison of two traces takes 10 to 15 lines. Some of them, without the time at the start:
+With `-v`, a comparison of two traces takes 10 to 20 lines. These are some of the lines of `cta compare a b --max-steps 2 --gate mean_step_ms:5,p99_latency_ms:5 -v`, without the time at the start:
 
 ```
-INFO    ingest.discovery: found traces source=a label=a files={"kineto":4} world_size={"kineto":4}
-INFO    ingest.cache: not read from the cache group=a trial=0 format=kineto reason="the files or their modification times have changed" entry=f6361b37
-INFO    adapters.kineto.reader: 12 of 5632 kernels and copies were launched outside every step group=a trial=0 format=kineto
-INFO    ingest.cache: ingest of 4 file(s) group=a trial=0 format=kineto entry=f6361b37 rows={"kernels":5632,"steps":12} dur_ms=412.6
+INFO    ingest.discovery: found traces source=a label=a files={"nsys":1} world_size={"nsys":1}
+INFO    ingest.cache: not read from the cache group=a trial=0 format=nsys reason="the cache folder is new or empty" entry=c3cbe50d
+INFO    adapters.nsys.reader: 19 of 583 kernels and copies were launched outside every step group=a trial=0 format=nsys
+INFO    ingest.cache: ingest of 1 file(s) group=a trial=0 format=nsys entry=c3cbe50d rows={"kernels":583,"network_ops":1,"steps":40,"runtime":28,"osrt":0,"gpu_metrics":1501172,"runtime_calls":3225} dur_ms=1805.801
 INFO    engine: 4 aspect(s) to run, 10 not selected=["latency","kernels","overlap","network"]
+INFO    analysis.step_slicing: rows that the rank, device and step options leave group=a before={"steps":40,"kernels":583,"network_ops":1} after={"steps":2,"kernels":30,"network_ops":0}
+INFO    gating: gate passed metric=mean_step_ms aspect=latency candidate=b baseline_mean=260.0864805 candidate_mean=180.7159765 regression_pct=-30.516966451856764 allowed_pct=5.0 lower_is_better=true direction=declared p_value=null failed=false
 WARNING engine: gates not checked, because no aspect reports them metrics=["p99_latency_ms"]
 ```
 
 The `adapters` lines say what the reader of a format guessed or left out. With `-vv` they also say which rank each file got and why. These lines are saved with the cached tables, so you see them on every run. The ones that were repeated from the cache end in `from_cache=true`.
 
-A `WARNING` is something that probably makes the result differ from what you wanted, such as a gate that was not checked, or the same trace given twice.
+A `WARNING` is something that probably makes the result differ from what you wanted, such as a gate that was not checked, a rank in `--ranks` that the trace doesn't have, or the same trace given twice.
 
 `--log-file` adds to the file if it is already a CTA log, and refuses any other file. Each line is a JSON object. In a script, use the `event` name and the fields in `data`, because the text in `msg` can change:
 
 ```bash
 jq -r 'select(.event == "cache.miss") | [.data.group, .data.reason] | @tsv' run.jsonl  # why a trace was read again
 jq 'select(.event == "aspects.skipped") | .data.reasons' run.jsonl  # why an aspect did not run
+jq -c 'select(.event == "slice.done") | .data' run.jsonl  # rows before and after --ranks, --devices and the step options
+jq -r 'select(.event == "gate.checked") | .data | [.metric, .candidate, .regression_pct, .allowed_pct] | @tsv' run.jsonl  # what each gate compared
 jq -r 'select(.event == "aspect.run") | [.data.dur_ms, .data.aspect] | @tsv' run.jsonl | sort -n  # the time of each aspect
 ```
 

@@ -771,4 +771,4 @@ def test_log_calls_in_cta_follow_the_rules() -> None:
                 inside = [type(n) for s in block.body for n in ast.walk(s)]
                 assert ast.Yield not in inside, f"{path.name}:{block.lineno}"
                 assert ast.YieldFrom not in inside, path.name
-    assert found > 80
+    assert found > 120

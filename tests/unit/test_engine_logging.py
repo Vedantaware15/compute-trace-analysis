@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import dataclasses
+import json
 import pathlib
+import shutil
 from typing import Any
 
 import polars as pl
@@ -12,7 +15,11 @@ import pytest
 
 import cta
 from cta import engine
+from cta import models
 from cta import plugins
+from cta.ingest import cache
+from tests._fixtures import chakra
+from tests._fixtures import goal
 from tests._fixtures import kineto
 from tests._fixtures import logs
 from tests._fixtures import nsys
@@ -237,3 +244,230 @@ def test_log_survives_a_plugin_with_unusual_types(
     with logs.recorded() if is_logged else contextlib.nullcontext():
         report = engine.run_comparison((group,), config)
     assert report.aspects["latency"] is unusual
+
+
+def test_log_says_what_the_options_leave_of_each_group(
+    run: dict[str, Any],
+) -> None:
+    with logs.recorded() as records:
+        report = cta.compare(**run, warmup_steps=1, max_steps=1)
+    done = [record["data"] for record in records.of("slice.done")]
+    for data, label in zip(done, ["a", "b"], strict=True):
+        assert data["group"] == label
+        assert (data["before"]["steps"], data["after"]["steps"]) == (3, 1)
+        assert (data["before"]["kernels"], data["after"]["kernels"]) == (6, 2)
+    summary = report.aspects["kernels"].summary
+    launches = summary.filter(metric="kernel_launches").row(0, named=True)
+    assert (launches["baseline"], launches["candidate"]) == (2, 2)
+    kernels = [
+        (r["data"]["group"], r["data"]["trial"], r["data"]["after"])
+        for r in records.of("slice.table")
+        if r["data"]["table"] == "kernels"
+    ]
+    assert kernels == [("a", 0, 2), ("b", 0, 2)]
+    assert not records.of("slice.missing")
+    with logs.recorded() as records:
+        cta.compare(**run)
+    assert not [r for r in records if r["event"].startswith("slice.")]
+
+
+def test_ranks_and_devices_that_a_trace_lacks_are_a_warning(
+    tmp_path: pathlib.Path,
+) -> None:
+    for name, ranks in (("x", 2), ("y", 1), ("z", 2)):
+        (tmp_path / name).mkdir()
+        for rank in range(ranks):
+            kineto.write_trace(tmp_path / name / f"t.rank{rank}.json")
+    trials = [tmp_path / name for name in ("x", "y", "z")]
+    with logs.recorded() as records:
+        cta.analyze(
+            trials, label="g", ranks=[1], devices=[0, 4], cache_dir=tmp_path
+        )
+    found = records.of("slice.missing")
+    assert [record["level"] for record in found] == ["warning"] * 2
+    assert [record["data"] for record in found] == [
+        {
+            "group": "g",
+            "option": "ranks",
+            "missing": [1],
+            "present": [0, 1],
+            "trials": [1],
+        },
+        {
+            "group": "g",
+            "option": "devices",
+            "missing": [4],
+            "present": [0],
+            "trials": [0, 1, 2],
+        },
+    ]
+
+
+def test_devices_are_not_missing_when_no_kernels_are_read(
+    run: dict[str, Any],
+) -> None:
+    with logs.recorded() as records:
+        cta.compare(**run, aspects=["latency"], devices=[0], ranks=[0])
+    assert not records.of("slice.missing")
+    assert records.of("slice.done")[0]["data"]["before"] == {"steps": 3}
+
+
+def test_options_without_an_effect_are_a_warning(
+    tmp_path: pathlib.Path,
+) -> None:
+    chakra.write_run(tmp_path / "run")
+    with logs.recorded() as records:
+        cta.analyze(
+            tmp_path / "run", ranks=[0], max_steps=1, cache_dir=tmp_path
+        )
+    (record,) = records.of("slice.not_applied")
+    assert record["level"] == "warning"
+    assert record["data"] == {"options": ["ranks", "max_steps"]}
+    assert not records.of("slice.done")
+
+
+def test_log_says_which_format_the_aspects_read(tmp_path: pathlib.Path) -> None:
+    for name in ("a", "b", "c"):
+        kineto.write_trace(tmp_path / name / "a.json", steps=3)
+    for name in ("a", "c"):
+        nsys.write_sqlite(tmp_path / name / "b.sqlite", steps=5)
+    trials = [tmp_path / name for name in ("a", "b", "c")]
+    with logs.recorded() as records:
+        report = cta.analyze(trials, label="g", cache_dir=tmp_path / "cache")
+    (record,) = records.of("tables.chosen")
+    assert record["level"] == "info"
+    assert record["data"]["trials"] == [0, 2]
+    formats = record["data"]["formats"]
+    assert formats["steps"] == formats["kernels"] == ["nsys", "kineto"]
+    steps = report.aspects["latency"].summary.filter(metric="total_steps")
+    assert steps["g"].item() == pytest.approx((5 + 3 + 5) / 3)
+    with logs.recorded() as records:
+        cta.analyze(trials, aspects=["latency"], cache_dir=tmp_path / "cache")
+    assert list(records.data("tables.chosen")["formats"]) == ["steps"]
+
+
+def test_log_says_which_graph_the_aspects_read(tmp_path: pathlib.Path) -> None:
+    chakra.write_run(tmp_path / "run" / "et", world_size=2)
+    goal.write_allreduce(tmp_path / "run" / "a.goal", world_size=4)
+    with logs.recorded() as records:
+        report = cta.analyze(tmp_path / "run", cache_dir=tmp_path / "cache")
+    formats = records.data("tables.chosen")["formats"]
+    assert formats == {"nodes": ["chakra", "goal"]}
+    ranks = report.aspects["rank_skew"].summary.filter(metric="world_size")
+    assert ranks["run"].item() == 2
+
+
+@pytest.mark.parametrize("options", [{}, {"ranks": [0], "max_steps": 2}])
+def test_logging_does_not_read_or_slice_a_table_again(
+    run: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, Any],
+) -> None:
+    for name in ("baseline", "candidate"):
+        folder = run[name].with_suffix("")
+        folder.mkdir()
+        shutil.move(run[name], folder / "a.json")
+        nsys.write_sqlite(folder / "b.sqlite")
+        run[name] = folder
+    cta.compare(**run)
+    tables: set[pathlib.Path] = set()
+    slices: set[Any] = set()
+    read = cache.TableSession.read
+    limit = cache.TableSession.get_or_compute_slice
+
+    def spy_read(session: Any, path: pathlib.Path) -> pl.DataFrame:
+        tables.add(path)
+        return read(session, path)
+
+    def spy_limit(session: Any, frames: Any, limits: Any, fn: Any) -> Any:
+        slices.add((tuple(frame.height for frame in frames), limits))
+        return limit(session, frames, limits, fn)
+
+    monkeypatch.setattr(cache.TableSession, "read", spy_read)
+    monkeypatch.setattr(cache.TableSession, "get_or_compute_slice", spy_limit)
+    for aspects in (None, ["latency"], ["network"], ["kernels"]):
+        seen = []
+        for is_logged in (False, True):
+            tables.clear()
+            slices.clear()
+            with logs.recorded() if is_logged else contextlib.nullcontext():
+                cta.compare(**run, aspects=aspects, **options)
+            seen.append((set(tables), set(slices)))
+        plain, logged = seen
+        assert logged[0] == plain[0], aspects
+        if aspects != ["latency"]:
+            assert logged[1] == plain[1], aspects
+
+
+def test_logging_reads_no_kernels_for_an_aspect_of_steps(
+    run: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class StepsOnly:
+        name = "steps_only"
+        title = "Steps"
+        required_tables = ("steps",)
+        required_formats: tuple[str, ...] = ()
+        any_of_formats = False
+        default_enabled = False
+        run_time_metrics: tuple[str, ...] = ()
+
+        def run(self, *args: Any) -> models.AspectResult:
+            return models.AspectResult(self.name, self.title, pl.DataFrame())
+
+    monkeypatch.setitem(plugins.ASPECTS._items, "steps_only", StepsOnly())
+    cta.compare(**run)
+    with logs.recorded() as records:
+        cta.compare(**run, aspects=["steps_only"], max_steps=1)
+    assert records.of("slice.done")[0]["data"]["after"] == {"steps": 1}
+    assert {r["msg"] for r in records.of("table.read")} == {"table steps"}
+
+
+def test_number_of_records_does_not_depend_on_the_size_of_a_trace(
+    tmp_path: pathlib.Path,
+) -> None:
+    events = []
+    for steps in (3, 60):
+        folder = tmp_path / str(steps)
+        kineto.write_trace(folder / "a.json", steps=steps)
+        nsys.write_sqlite(folder / "b.sqlite", steps=steps)
+        kineto.write_trace(tmp_path / f"{steps}.json", steps=steps)
+        with logs.recorded() as records:
+            cta.compare(
+                folder,
+                tmp_path / f"{steps}.json",
+                labels=["a", "b"],
+                max_steps=2,
+                gates={"mean_step_ms": 5},
+                cache_dir=tmp_path / "cache",
+            )
+        events.append(
+            collections.Counter(
+                (record["level"], record["event"])
+                for record in records
+                if not record["event"].startswith("table.read")
+            )
+        )
+    assert events[0] == events[1]
+
+
+def test_two_runs_log_the_same_records(run: dict[str, Any]) -> None:
+    run |= {"ranks": [0, 3], "max_steps": 2, "gates": {"mean_step_ms": 5}}
+    cta.compare(**run)
+    counts = []
+    for _ in range(3):
+        with logs.recorded() as records:
+            cta.compare(**run)
+        counts.append(
+            collections.Counter(
+                _without_time(record)
+                for record in records
+                if not record["event"].startswith("table.read")
+            )
+        )
+    assert counts[0] == counts[1] == counts[2]
+    assert len(counts[0]) > 30
+
+
+def _without_time(record: dict[str, Any]) -> str:
+    data = {k: v for k, v in record["data"].items() if k != "dur_ms"}
+    return json.dumps([record["event"], record["msg"], data], sort_keys=True)

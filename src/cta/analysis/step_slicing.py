@@ -6,19 +6,29 @@ view of a trace slices warm-up and step limits the same way.
 
 from __future__ import annotations
 
+import collections
+from collections.abc import Mapping, Sequence
 import dataclasses
+import logging
 import pathlib
 
 import numpy as np
 import polars as pl
 
+from cta import log
 from cta import models
+from cta import table_schemas
 from cta.analysis import intervals
 from cta.ingest import cache
 
+_log = log.get_logger(__name__)
+
 # Formats whose adapters write a ``<format>.steps`` table, in the order
-# ``pick_timeline_tables`` tries them.
+# ``first_format`` tries them.
 TIMELINE_FORMATS = ("nsys", "kineto", "jax", "trtexec_timing", "cta")
+
+# The tables that the rank, device and step options apply to.
+_LIMITED_TABLES = ("steps", "kernels", "network_ops", "cpu_functions")
 
 
 def _step_windows(steps: pl.DataFrame) -> pl.DataFrame:
@@ -295,7 +305,7 @@ def gpu_metrics_in_steps(
 
 
 def _read_if_present(
-    table_paths: dict[str, pathlib.Path], key: str
+    table_paths: Mapping[str, pathlib.Path], key: str
 ) -> pl.DataFrame:
     """Reads the ``key`` table, or returns an empty frame when it is absent."""
     if key in table_paths:
@@ -303,17 +313,173 @@ def _read_if_present(
     return pl.DataFrame()
 
 
+def first_format(
+    table_paths: Mapping[str, pathlib.Path], table: str
+) -> str | None:
+    """Returns the format whose table is used when several have it.
+
+    Args:
+        table_paths: Mapping of table key to Parquet path for one trial.
+        table: Bare name of a timeline table, such as ``kernels``.
+
+    Returns:
+        The first of ``TIMELINE_FORMATS`` with the table, or None.
+    """
+    for trace_format in TIMELINE_FORMATS:
+        if f"{trace_format}.{table}" in table_paths:
+            return trace_format
+    return None
+
+
 def pick_timeline_tables(
     table_paths: dict[str, pathlib.Path],
 ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """Reads the step, kernel and runtime tables of one trial."""
-    for trace_format in TIMELINE_FORMATS:
-        if f"{trace_format}.steps" in table_paths:
-            steps = cache.read_table(table_paths[f"{trace_format}.steps"])
-            kernels = _read_if_present(table_paths, f"{trace_format}.kernels")
-            runtime = _read_if_present(table_paths, f"{trace_format}.runtime")
-            return steps, kernels, runtime
-    raise KeyError("No timeline steps table found in bundle")
+    trace_format = first_format(table_paths, "steps")
+    if trace_format is None:
+        raise KeyError("No timeline steps table found in bundle")
+    steps = cache.read_table(table_paths[f"{trace_format}.steps"])
+    kernels = _read_if_present(table_paths, f"{trace_format}.kernels")
+    runtime = _read_if_present(table_paths, f"{trace_format}.runtime")
+    return steps, kernels, runtime
+
+
+def _limit_table(
+    name: str,
+    table_paths: Mapping[str, pathlib.Path],
+    config: models.AnalysisConfig,
+    needed: set[str],
+) -> tuple[pl.DataFrame, pl.DataFrame] | None:
+    """Limits a table of one trial the way the aspects will.
+
+    The open table session keeps the table and the slice, so the aspects
+    don't read or slice it again.
+
+    Returns:
+        All rows and those that are left; None if the trial has no such table.
+    """
+    trace_format = first_format(table_paths, name)
+    if trace_format is None:
+        return None
+    rows = cache.read_table(table_paths[f"{trace_format}.{name}"])
+    if name == "cpu_functions":
+        if config.ranks is None or "rank" not in rows.columns:
+            return rows, rows
+        return rows, rows.filter(pl.col("rank").is_in(list(config.ranks)))
+    steps_path = table_paths.get(f"{trace_format}.steps")
+    steps = cache.read_table(steps_path) if steps_path else None
+    if name == "network_ops":
+        return rows, slice_network_ops(steps, rows, config)
+    if steps is None:
+        steps = pl.DataFrame(schema=table_schemas.STEPS)
+    kernels = pl.DataFrame()
+    if "kernels" in needed:
+        kernels = _read_if_present(table_paths, f"{trace_format}.kernels")
+    left = slice_steps_and_kernels(steps, kernels, config)
+    return rows, left[0] if name == "steps" else left[1]
+
+
+def _log_missing(
+    group: models.TrialGroup,
+    option: str,
+    requested: Sequence[int],
+    present: dict[int, set[int]],
+) -> None:
+    """Warns in the log about requested ranks or devices without any rows."""
+    missing = {
+        trial: set(requested) - values
+        for trial, values in present.items()
+        if set(requested) - values
+    }
+    if missing:
+        _log.warning(
+            "slice.missing",
+            "the traces don't have all of the requested ranks or devices",
+            group=group.label,
+            option=option,
+            missing=sorted(set().union(*missing.values())),
+            present=sorted(set().union(*present.values())),
+            trials=list(missing),
+        )
+
+
+def log_limits(
+    groups: Sequence[models.TrialGroup],
+    tables: Mapping[str, Sequence[Mapping[str, pathlib.Path]]],
+    config: models.AnalysisConfig,
+    needed: set[str],
+) -> None:
+    """Logs what the rank, device and step options leave of each group.
+
+    Call it in a table session, before the aspects run. It only reads tables
+    that they read too.
+
+    Args:
+        groups: The groups of the run.
+        tables: Per group id, one mapping of table key to Parquet path per
+            trial.
+        config: Rank, device and step options; without any, nothing is logged.
+        needed: Bare names of the tables that the aspects of the run need.
+    """
+    limits = {
+        "ranks": config.ranks,
+        "devices": config.devices,
+        "warmup_steps": config.warmup_steps or None,
+        "max_steps": config.max_steps,
+    }
+    given = [name for name, value in limits.items() if value is not None]
+    if not given or not _log.is_enabled(logging.INFO):
+        return
+    names = [name for name in _LIMITED_TABLES if name in needed]
+    if not names:
+        _log.warning(
+            "slice.not_applied",
+            "no aspect of this run uses a table that these options apply to",
+            options=given,
+        )
+        return
+    requested: dict[str, Sequence[int]] = {}
+    if config.ranks is not None:
+        requested["rank"] = config.ranks
+    if config.devices is not None:
+        requested["device"] = config.devices
+    for group in groups:
+        before: collections.Counter[str] = collections.Counter()
+        after: collections.Counter[str] = collections.Counter()
+        present: dict[str, dict[int, set[int]]] = {c: {} for c in requested}
+        for trial, table_paths in enumerate(tables[group.group_id]):
+            for name in names:
+                limited = _limit_table(name, table_paths, config, needed)
+                if limited is None:
+                    continue
+                rows, left = limited
+                before[name] += rows.height
+                after[name] += left.height
+                _log.debug(
+                    "slice.table",
+                    "rows of a table that these options leave",
+                    group=group.label,
+                    trial=trial,
+                    table=name,
+                    before=rows.height,
+                    after=left.height,
+                )
+                for column in requested.keys() & set(rows.columns):
+                    ids = rows[column].drop_nulls().unique()
+                    present[column].setdefault(trial, set()).update(
+                        ids.filter(ids >= 0).to_list()
+                    )
+        if not before:
+            continue
+        _log.info(
+            "slice.done",
+            "rows that the rank, device and step options leave",
+            group=group.label,
+            before=dict(before),
+            after=dict(after),
+        )
+        for column, values in requested.items():
+            _log_missing(group, f"{column}s", values, present[column])
 
 
 def step_of(times_ns: np.ndarray, steps: pl.DataFrame | None) -> np.ndarray:
