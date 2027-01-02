@@ -8,6 +8,7 @@ lazy imports and the Chakra node-type constants.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import pathlib
 
@@ -17,11 +18,14 @@ from rich import console as rich_console
 
 import cta
 from cta import gating
+from cta import models
 from cta.analysis import alignment
 from cta.analysis import stats
+from cta.export import markdown
 from cta.export import terminal
 from cta.ingest import cache
 from cta.ingest import discovery
+from tests._fixtures import logs
 
 
 @cta.register_adapter("mock_trace", version="1.0")
@@ -645,6 +649,90 @@ def test_import_cta_is_lazy() -> None:
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+_PATTERN_LIKE_LABELS = [["*"], ["*", "b"], ["b", "^.*$"], ["*", "b", "^b$"]]
+
+
+@pytest.mark.parametrize("labels", _PATTERN_LIKE_LABELS)
+def test_compare_entity_tables_reads_labels_literally(
+    labels: list[str],
+) -> None:
+    tables = [
+        pl.DataFrame({"name": ["x", str(i)], "ms": [1.0 + i, 5.0], "n": [1, i]})
+        for i in range(len(labels))
+    ]
+    compared, expected = (
+        stats.compare_entity_tables(
+            names,
+            tables,
+            key_column="name",
+            value_column="ms",
+            count_column="n",
+        )
+        for names in (labels, [f"g{i}" for i in range(len(labels))])
+    )
+    assert compared.rows() == expected.rows()
+    assert set(labels) <= set(compared.columns)
+
+
+@pytest.mark.parametrize(
+    ("labels", "clash"),
+    [
+        (["name"], "name"),
+        (["share_pct"], "share_pct"),
+        (["a", "delta"], "delta"),
+        (["delta_pct", "b"], "delta_pct"),
+        (["a", "speedup"], "speedup"),
+        (["a", "a"], "a', 'a_count"),
+        (["a", "a_count"], "a_count"),
+        (["a", "b", "b_count"], "b_count"),
+        (["a", "delta", "speedup"], None),
+        (["a", "share_pct"], None),
+        (["delta"], None),
+    ],
+)
+def test_compare_entity_tables_rejects_labels_that_name_its_own_columns(
+    labels: list[str], clash: str | None
+) -> None:
+    tables = [
+        pl.DataFrame({"name": ["x"], "ms": [1.0 + i], "n": [1]})
+        for i in range(len(labels))
+    ]
+    expected = (
+        contextlib.nullcontext()
+        if clash is None
+        else pytest.raises(
+            ValueError, match=rf"ambiguous columns \['{clash}'\]"
+        )
+    )
+    with expected:
+        compared = stats.compare_entity_tables(
+            labels,
+            tables,
+            key_column="name",
+            value_column="ms",
+            count_column="n",
+        )
+        assert [compared[label].item() for label in labels] == [
+            1.0 + i for i in range(len(labels))
+        ]
+
+
+@pytest.mark.parametrize("labels", _PATTERN_LIKE_LABELS)
+def test_reports_print_labels_that_look_like_patterns(
+    labels: list[str],
+) -> None:
+    summary = pl.DataFrame({"metric": ["p99"], **dict.fromkeys(labels, 1.5)})
+    report = models.Report(
+        mode="multi",
+        groups=(),
+        aspects={"a": models.AspectResult("a", "Title", summary)},
+    )
+    console = rich_console.Console(record=True, width=200)
+    terminal.render_terminal_report(report, console=console)
+    for text in (console.export_text(), markdown.export_markdown(report)):
+        assert text.count("1.5") == len(labels)
+
+
 def test_compare_entity_tables_survives_an_empty_untyped_group() -> None:
     # For example, a capture without OS-runtime rows.
     empty = pl.DataFrame({"name": [], "duration_ms": [], "calls": []})
@@ -807,7 +895,11 @@ def test_gate_without_a_change_raises_unless_allowed(
 
     with pytest.raises(ValueError, match="without a change to check"):
         compare(allow_missing_gates=False)
-    assert compare(allow_missing_gates=True).violations == []
+    with logs.recorded() as records:
+        assert compare(allow_missing_gates=True).violations == []
+    assert records.data("gates.done")["unchecked_metrics"] == ["table_ms"]
+    (detail,) = records.data("gates.unchecked")["details"]
+    assert detail.startswith("'table_ms' (mock_table)")
 
 
 def test_exports_hide_direction_column_but_keep_it_in_data(

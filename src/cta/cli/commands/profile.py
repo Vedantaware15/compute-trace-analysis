@@ -10,6 +10,7 @@ from rich import table
 from rich import text
 import typer
 
+from cta.cli import options
 from cta.cli import output
 
 
@@ -200,4 +201,6 @@ def profile_command(
 
 def register(app: typer.Typer) -> None:
     """Adds ``cta profile`` to the application."""
-    app.command("profile")(profile_command)
+    app.command("profile", cls=options.ProgramCommand)(
+        options.logged(profile_command, runs_program=True)
+    )

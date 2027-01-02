@@ -8,6 +8,7 @@ from typing import Annotated
 from rich import table
 import typer
 
+from cta.cli import options
 from cta.cli import output
 
 
@@ -74,4 +75,6 @@ def verify_equivalence_command(
 
 def register(app: typer.Typer) -> None:
     """Adds ``cta verify-equivalence`` to the application."""
-    app.command("verify-equivalence")(verify_equivalence_command)
+    app.command("verify-equivalence")(
+        options.logged(verify_equivalence_command)
+    )
