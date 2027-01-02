@@ -21,6 +21,7 @@ import enum, os, shutil
 class ProfilerActivity(enum.Enum):
     CPU = 0
     CUDA = 1
+def schedule(**kwargs): pass
 class profile:
     def __init__(self, **kwargs): pass
     def __enter__(self): return self
@@ -155,6 +156,13 @@ def test_logging_of_the_program_is_left_alone(
         "from cta import log; log.configure('debug', file='mine.txt')",
         "import os; os.chdir('/')",
         "import sys; sys.exit()",
+        "import logging\n"
+        "for n in logging.root.manager.loggerDict:\n"
+        "    logging.getLogger(n).setLevel(logging.ERROR)",
+        "import logging\n"
+        "class H(logging.Handler):\n"
+        "    def emit(self, record): raise RuntimeError\n"
+        "logging.getLogger('cta').addHandler(H())",
     ],
 )
 def test_the_end_is_logged_whatever_the_program_did(
@@ -168,6 +176,70 @@ def test_the_end_is_logged_whatever_the_program_did(
     assert result.stderr.count("the program ended") == 1
     mine = tmp_path / "mine.txt"
     assert not mine.exists() or mine.read_text() in ("", "x")
+
+
+_OPEN_A_FILE = "global f; f = open('mine.txt', 'w', 1); f.write('mine\\n')"
+
+
+@pytest.mark.parametrize(
+    ("closes", "code"),
+    [
+        ("", _OPEN_A_FILE),
+        ("", f"import os; os.close(2); {_OPEN_A_FILE}"),
+        (" 2>&-", _OPEN_A_FILE),
+    ],
+)
+@pytest.mark.parametrize(
+    "options", [("-v",), ("-v", "--log-file", "run.jsonl")]
+)
+def test_log_lines_go_to_no_file_but_the_log(
+    closes: str,
+    code: str,
+    options: tuple[str, ...],
+    tmp_path: pathlib.Path,
+    env: dict[str, str],
+) -> None:
+    (tmp_path / "train.py").write_text(f"def main():\n    {code}\nmain()\n")
+    command = [sys.executable, "-m", "cta", "profile", "kineto", *options]
+    command += ["-o", "out", "--", sys.executable, "train.py"]
+    completed = subprocess.run(
+        ["/bin/sh", "-c", f'exec "$@"{closes}', "sh", *command],
+        env=env,
+        cwd=tmp_path,
+        stdout=subprocess.DEVNULL,
+        timeout=120,
+    )
+    assert completed.returncode == 0
+    assert (tmp_path / "mine.txt").read_text() == "mine\n"
+    if "--log-file" in options:
+        assert logs.read(tmp_path / "run.jsonl").of("inproc.end")
+
+
+_SETS_UP_LOGGING = """
+import logging, signal
+class Record(logging.LogRecord): pass
+logging.setLogRecordFactory(Record)
+logging.disable(5)
+logging.getLogger("cta").setLevel(41)
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+"""
+
+
+@pytest.mark.parametrize("options", [(), ("--log-file", "run.jsonl")])
+def test_program_finds_logging_as_the_framework_set_it_up(
+    options: tuple[str, ...], tmp_path: pathlib.Path, env: dict[str, str]
+) -> None:
+    (tmp_path / "lib" / "torch" / "__init__.py").write_text(_SETS_UP_LOGGING)
+    code = (
+        "import logging, signal\n"
+        "print(logging.getLogRecordFactory().__name__)\n"
+        "print(logging.root.manager.disable)\n"
+        "print(logging.getLogger('cta').level)\n"
+        "print(signal.getsignal(signal.SIGPIPE).name)\n"
+    )
+    result = _profile(tmp_path, code, *options, env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("Record\n5\n41\nSIG_DFL\n")
 
 
 @pytest.mark.parametrize("sigpipe", ["SIG_DFL", "SIG_IGN"])
@@ -288,6 +360,31 @@ def test_the_program_process_does_not_log_arguments(
     assert "canary" in result.stdout
     assert "canary" not in result.stderr
     assert "canary" not in (tmp_path / "run.jsonl").read_text()
+
+
+def test_session_under_a_launcher_logs_the_rank(
+    tmp_path: pathlib.Path, env: dict[str, str]
+) -> None:
+    code = (
+        "import cta\n"
+        "from cta import log\n"
+        "options = {'wait': 0, 'active': 1}\n"
+        "with log.configure('off', file='run.jsonl'):\n"
+        "    with cta.profile('kineto', out_dir='out', options=options): pass\n"
+    )
+    subprocess.run(
+        [sys.executable, "-c", code],
+        env={**env, "RANK": "1", "WORLD_SIZE": "2"},
+        cwd=tmp_path,
+        timeout=120,
+        check=True,
+    )
+    records = logs.read(tmp_path / "run.jsonl")
+    profiling = [r for r in records if r["logger"].startswith("cta.profiling")]
+    assert {"kineto.activities", "kineto.windows", "bundle.done"} <= {
+        record["event"] for record in profiling
+    }
+    assert {record["data"].get("rank") for record in profiling} == {1}
 
 
 def test_ranks_of_a_launcher_can_be_told_apart(

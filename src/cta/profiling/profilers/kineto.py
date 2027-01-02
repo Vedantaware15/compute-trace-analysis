@@ -142,12 +142,15 @@ class KinetoProfiler:
         activities = _resolve_activities(
             ctx.options.get("activities"), torch_mod, torch_prof
         )
-        _log.info(
-            "kineto.activities",
-            "PyTorch records %s",
-            ", ".join(getattr(a, "name", str(a)) for a in activities),
-            chosen_by="option" if "activities" in ctx.options else "default",
-        )
+        with log.fields(**base.rank_fields()):
+            _log.info(
+                "kineto.activities",
+                "PyTorch records %s",
+                ", ".join(getattr(a, "name", str(a)) for a in activities),
+                chosen_by=(
+                    "option" if "activities" in ctx.options else "default"
+                ),
+            )
         kwargs: dict[str, Any] = {
             "activities": activities,
             "record_shapes": bool(ctx.options.get("record_shapes", True)),
@@ -219,11 +222,12 @@ class KinetoProfiler:
         """Stops ``torch.profiler.profile`` and exports the Chrome trace."""
         state.prof.__exit__(None, None, None)
         if state.has_schedule:
-            _log.info(
-                "kineto.windows",
-                "the windows that the schedule recorded",
-                windows=state.exported_count,
-            )
+            with log.fields(**base.rank_fields()):
+                _log.info(
+                    "kineto.windows",
+                    "the windows that the schedule recorded",
+                    windows=state.exported_count,
+                )
         if not state.has_schedule or state.exported_count == 0:
             try:
                 _export_gzipped_chrome_trace(

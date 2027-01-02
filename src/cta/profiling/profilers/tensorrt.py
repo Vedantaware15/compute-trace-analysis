@@ -228,10 +228,9 @@ class TensorRTProfiler:
             if stamp is not None and stamp == stamp_before:
                 log.warn(
                     "trtexec.stale_export",
-                    "trtexec did not write %s=%s. The file there "
-                    "is older than this run, so it was ignored.",
+                    "trtexec did not write the file given with %s "
+                    "(it is older than this run), so it was ignored.",
                     flag,
-                    ext_path,
                     stacklevel=2,
                     flag=flag,
                 )

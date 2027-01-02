@@ -448,10 +448,16 @@ def test_only_a_profiling_run_hides_the_text_of_warnings(
     path = tmp_path / "run.jsonl"
     with log.configure("off", file=path):
         for log_text in (False, True):
-            with output.warnings_as_lines(log_text=log_text):
+            with (
+                output.warnings_as_lines(log_text=log_text),
+                log.fields(rank=1, other="x"),
+            ):
                 output.print_warning("option", "a text")
-    logged = [json.loads(line)["msg"] for line in _lines(path)]
-    assert logged == ["the text is not logged", "a text"]
+    logged = [json.loads(line) for line in _lines(path)]
+    assert [(record["msg"], record["data"]) for record in logged] == [
+        ("the text is not logged", {"rank": 1}),
+        ("a text", {"rank": 1, "other": "x"}),
+    ]
 
 
 def test_profiled_program_keeps_its_own_flags(tmp_path: pathlib.Path) -> None:

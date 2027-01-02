@@ -118,8 +118,10 @@ def warnings_as_lines(*, log_text: bool = True) -> Iterator[None]:
 
 def _remove_text(record: logging.LogRecord) -> bool:
     values = vars(record)
+    fields = values["cta_fields"]
     # The fields of this event are the class and the place of the warning.
-    fields = values["cta_fields"] if values.get("cta_event") == _SHOWN else {}
+    if values.get("cta_event") != _SHOWN:
+        fields = {name: fields[name] for name in ("rank",) if name in fields}
     values.update(msg="the text is not logged", args=(), cta_fields=fields)
     return True
 

@@ -5,13 +5,13 @@ A module logs through :func:`get_logger`. The records go to the standard
 :func:`configure` opens a session that prints them on stderr and can write
 them to a JSON lines file. Without either, nothing is printed.
 
-A session's handlers never raise: a log call must not fail an analysis or
-lose a capture.
+A log call never raises, whatever the handlers do: it must not fail an
+analysis or lose a capture.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import contextlib
 import contextvars
 import datetime
@@ -188,20 +188,22 @@ class EventLogger:
         if not self.std.isEnabledFor(level):
             return
         session = _session
-        self.std.log(
-            level,
-            msg,
-            *args,
-            exc_info=exc_info,
-            stacklevel=3,
-            extra={
-                "cta_event": event,
-                "cta_fields": {**_fields.get(), **fields},
-                "cta_run": session.run_id if session else None,
-                "cta_span": span.span_id if span else _span_id.get(),
-                "cta_parent": span.parent_id if span else None,
-            },
-        )
+        # A handler or filter of the application can raise.
+        with contextlib.suppress(Exception):
+            self.std.log(
+                level,
+                msg,
+                *args,
+                exc_info=exc_info,
+                stacklevel=3,
+                extra={
+                    "cta_event": event,
+                    "cta_fields": {**_fields.get(), **fields},
+                    "cta_run": session.run_id if session else None,
+                    "cta_span": span.span_id if span else _span_id.get(),
+                    "cta_parent": span.parent_id if span else None,
+                },
+            )
 
 
 class Span:
@@ -280,6 +282,46 @@ class Span:
         )
 
 
+class _Changes:
+    """Settings that are changed for a while.
+
+    One that somebody else has changed in the meantime keeps their value.
+    """
+
+    def __init__(self) -> None:
+        self._undo: list[Callable[[], None]] = []
+
+    def make(
+        self, get: Callable[[], Any], put: Callable[[Any], object], value: Any
+    ) -> None:
+        before = get()
+
+        def undo() -> None:
+            if get() == value:
+                put(before)
+
+        put(value)
+        self._undo.append(undo)
+
+    def remove_handlers(self, logger: logging.Logger) -> None:
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            self._undo.append(functools.partial(logger.addHandler, handler))
+
+    def undo(self) -> None:
+        while self._undo:
+            self._undo.pop()()
+
+
+def _cta_loggers() -> list[logging.Logger]:
+    return [
+        logger
+        for name, logger in list(logging.root.manager.loggerDict.items())
+        if isinstance(logger, logging.Logger)
+        and f"{name}.".startswith(f"{_ROOT}.")
+    ]
+
+
 class Session:
     """Shows and stores CTA's records until it is closed.
 
@@ -304,13 +346,30 @@ class Session:
         self.levels = levels
         self._handlers = handlers
         self._closed = False
+        self._changes = _Changes()
         root = logging.getLogger(_ROOT)
-        self._saved = (root.level, root.propagate)
         for handler in handlers:
             root.addHandler(handler)
-        root.setLevel(logging.DEBUG if file else min(levels.values()))
+        lowest = logging.DEBUG if file else min(levels.values())
+        self._changes.make(lambda: root.level, root.setLevel, lowest)
         # Otherwise logging.basicConfig() would print every record again.
-        root.propagate = False
+        self._change(root, "propagate", False)
+        for logger in _cta_loggers():
+            # logging.config turns off the loggers that exist already.
+            self._change(logger, "disabled", False)
+            if logger is not root:
+                self._changes.make(
+                    functools.partial(getattr, logger, "level"),
+                    logger.setLevel,
+                    logging.NOTSET,
+                )
+
+    def _change(self, logger: logging.Logger, name: str, value: bool) -> None:
+        self._changes.make(
+            functools.partial(getattr, logger, name),
+            functools.partial(setattr, logger, name),
+            value,
+        )
 
     def close(self) -> None:
         """Removes the handlers and restores the ``cta`` logger."""
@@ -323,8 +382,7 @@ class Session:
             for handler in self._handlers:
                 root.removeHandler(handler)
                 handler.stop()
-            root.setLevel(self._saved[0])
-            root.propagate = self._saved[1]
+            self._changes.undo()
             if _session is self:
                 _session = None
 
@@ -473,8 +531,8 @@ def configure(
     """Opens a session that prints CTA's records on stderr.
 
     Only one session is open at a time: opening another closes the first.
-    While it is open, the records do not reach the application's own
-    handlers.
+    While it is open, the records do not reach the handlers of the root
+    logger, which would print them again.
 
     Args:
         levels: What to print, as in :func:`parse_levels`.
@@ -518,7 +576,9 @@ def joined_session(settings: object) -> Iterator[None]:
     This is for a process that CTA starts to run a user's program in. CTA
     must not disturb that program, so settings that are wrong or missing do
     not raise: nothing is logged then, also not to handlers the program has
-    set up. What the program did to logging is undone for the block.
+    set up. With settings, what the program did to logging is undone for the
+    block. What the block itself changes stays, such as the logging setup of a
+    framework that it imports.
 
     Args:
         settings: What :func:`child_settings` returned in the parent.
@@ -526,68 +586,71 @@ def joined_session(settings: object) -> Iterator[None]:
     Yields:
         Nothing.
     """
-    with _unblocked():
-        session = _join(settings)
-        try:
-            yield
-        finally:
-            session.close()
+    found = _read_settings(settings)
+    changes = _Changes()
+    if found is None:
+        session = Session((), {_ROOT: _LEVELS["off"]}, None, "")
+    else:
+        _unblock(changes)
+        session = _join(*found)
+    try:
+        yield
+    finally:
+        session.close()
+        changes.undo()
 
 
-def _join(settings: object) -> Session:
-    levels = {_ROOT: _LEVELS["off"]}
-    path = None
-    run_id = ""
+def _read_settings(
+    settings: object,
+) -> tuple[dict[str, int], pathlib.Path | None, str] | None:
+    """Returns the levels, the log file and the run id, or None."""
     if isinstance(settings, Mapping):
         with contextlib.suppress(Exception):
-            found = {str(k): int(v) for k, v in settings["levels"].items()}
+            levels = {str(k): int(v) for k, v in settings["levels"].items()}
             file = settings["file"]
-            levels, path, run_id = (
-                {_ROOT: found[_ROOT], **found},
+            return (
+                {_ROOT: levels[_ROOT], **levels},
                 None if file is None else pathlib.Path(file),
                 str(settings["run"]),
             )
+    return None
+
+
+def _join(
+    levels: Mapping[str, int], path: pathlib.Path | None, run_id: str
+) -> Session:
     console = _DescriptorHandler()
     try:
         return _open_session(console, levels, path, run_id)
     except (OSError, ValueError) as exc:
         with contextlib.suppress(OSError):
-            _write_all(
-                2, _one_line(f"warning: the log file is not used: {exc}")
+            _write_to_stderr(
+                _one_line(f"warning: the log file is not used: {exc}")
             )
         return _open_session(console, levels, None, run_id)
 
 
-@contextlib.contextmanager
-def _unblocked() -> Iterator[None]:
+def _unblock(changes: _Changes) -> None:
     """Lifts what a program did that would stop CTA's records or its exit."""
-    manager = logging.root.manager
-    threshold = manager.disable
-    factory = logging.getLogRecordFactory()
-    disabled = [
-        logger
-        for name, logger in list(manager.loggerDict.items())
-        if isinstance(logger, logging.Logger)
-        and logger.disabled
-        and f"{name}.".startswith(f"{_ROOT}.")
-    ]
-    on_pipe = None
-    # By default, a reader of stderr that has gone kills the process.
-    with contextlib.suppress(ValueError):
-        on_pipe = signal.signal(signal.SIGPIPE, signal.SIG_IGN)
-    logging.disable(logging.NOTSET)
-    logging.setLogRecordFactory(logging.LogRecord)
-    for logger in disabled:
-        logger.disabled = False
-    try:
-        yield
-    finally:
-        for logger in disabled:
-            logger.disabled = True
-        logging.setLogRecordFactory(factory)
-        logging.disable(threshold)
-        if on_pipe is not None:
-            signal.signal(signal.SIGPIPE, on_pipe)
+    # By default, a reader of stderr that has gone kills the process. Python
+    # can't put back a handler that it did not install (None).
+    if signal.getsignal(signal.SIGPIPE) is not None:
+        with contextlib.suppress(ValueError):
+            changes.make(
+                lambda: signal.getsignal(signal.SIGPIPE),
+                lambda handler: signal.signal(signal.SIGPIPE, handler),
+                signal.SIG_IGN,
+            )
+    changes.make(
+        lambda: logging.root.manager.disable, logging.disable, logging.NOTSET
+    )
+    changes.make(
+        logging.getLogRecordFactory,
+        logging.setLogRecordFactory,
+        logging.LogRecord,
+    )
+    for logger in _cta_loggers():
+        changes.remove_handlers(logger)
 
 
 def _open_session(
@@ -682,7 +745,7 @@ class _DescriptorHandler(_SafeHandler):
     """
 
     def _write(self, line: str) -> None:
-        _write_all(2, line)
+        _write_to_stderr(line)
 
 
 class _FileHandler(_SafeHandler):
@@ -761,6 +824,31 @@ class _JsonFormatter(logging.Formatter):
             text = _shorten_home(self.formatException(record.exc_info))
             document["exc"] = _encodable(text[-_MAX_TRACEBACK:])
         return orjson.dumps(document).decode()
+
+
+def _file_id(fd: int) -> tuple[int, int] | None:
+    try:
+        status = os.fstat(fd)
+    except OSError:
+        return None
+    return status.st_dev, status.st_ino
+
+
+_STDERR: Final = _file_id(2)
+
+
+def _write_to_stderr(line: str) -> None:
+    """Writes to descriptor 2 if it is still what the process started with.
+
+    Once stderr is closed, the next file that the program opens gets the
+    descriptor.
+
+    Raises:
+        OSError: The line can't be written, or stderr is closed.
+    """
+    if _STDERR is None or _file_id(2) != _STDERR:
+        raise OSError("stderr is closed")
+    _write_all(2, line)
 
 
 def _write_all(fd: int, line: str) -> None:

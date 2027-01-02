@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -755,8 +756,12 @@ def test_a_process_without_a_session_has_no_settings() -> None:
 
 @pytest.mark.parametrize("spec", ["debug", "off,ingest=info"])
 def test_a_joined_session_logs_like_its_parent(
-    spec: str, tmp_path: pathlib.Path, capfd: pytest.CaptureFixture[str]
+    spec: str,
+    tmp_path: pathlib.Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(log, "_STDERR", log._file_id(2))
     path = tmp_path / "run.jsonl"
     with log.configure(spec, file=path) as parent:
         settings = json.loads(json.dumps(log.child_settings()))
@@ -773,10 +778,17 @@ def test_a_joined_session_logs_like_its_parent(
     assert {r["run"] for r in records} == {parent.run_id}
 
 
-@pytest.mark.parametrize("settings", [None, {"levels": {"cta": 10}}])
+_JOINED = {"levels": {"cta": logging.DEBUG}, "file": None, "run": "r"}
+
+
+@pytest.mark.parametrize("settings", [None, {"levels": 5}, _JOINED])
 def test_a_joined_session_puts_everything_back(
-    settings: object, capfd: pytest.CaptureFixture[str]
+    settings: object,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(log, "_STDERR", log._file_id(2))
+
     class _Record(logging.LogRecord):
         pass
 
@@ -791,29 +803,82 @@ def test_a_joined_session_puts_everything_back(
     before = state()
     others = logging.StreamHandler()
     logging.getLogger().addHandler(others)
+    logging.getLogger("cta").addHandler(others)
     try:
-        logging.disable(logging.ERROR)
+        logging.disable(logging.INFO)
         _logger.std.disabled = True
         logging.setLogRecordFactory(_Record)
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
         changed = state()
         assert all(a != b for a, b in zip(before, changed, strict=True))
         with pytest.raises(KeyError), log.joined_session(settings):
-            assert state()[:3] == [0, False, logging.LogRecord]
-            assert state()[3] == signal.SIG_IGN
+            if settings is _JOINED:
+                assert state()[:3] == [0, False, logging.LogRecord]
+                assert state()[3] == signal.SIG_IGN
+            else:
+                assert state()[2:] == changed[2:]
             _logger.warning("site", "text")
             raise KeyError
         assert state() == changed
     finally:
         logging.getLogger().removeHandler(others)
+        logging.getLogger("cta").removeHandler(others)
         logging.disable(before[0])  # type: ignore[arg-type]
         _logger.std.disabled = False
         logging.setLogRecordFactory(before[2])  # type: ignore[arg-type]
         signal.signal(signal.SIGPIPE, before[3])  # type: ignore[arg-type]
-    assert capfd.readouterr().err == ""
+    assert capfd.readouterr().err.count("text") == (settings is _JOINED)
+
+
+def test_a_joined_session_leaves_a_handler_from_c_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handlers = iter([None])
+    monkeypatch.setattr(
+        signal, "getsignal", lambda number: next(handlers, signal.SIG_IGN)
+    )
+    with log.joined_session(_JOINED):
+        pass
+
+
+def test_session_shows_loggers_that_dict_config_turned_off(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    completed = _run_python(
+        "import logging, logging.config\n"
+        "from cta import log\n"
+        "logger = log.get_logger('cta.ingest.cache')\n"
+        "logger.std.setLevel('ERROR')\n"
+        "logging.config.dictConfig({'version': 1})\n"
+        "with log.configure('debug'): logger.debug('site', 'shown')\n"
+        "print(logger.std.disabled, logger.std.level)\n"
+    )
+    assert completed.stderr.endswith("shown\n")
+    assert completed.stdout == "True 40\n"
+
+
+def test_handler_of_the_application_cannot_fail_a_log_call() -> None:
+    class _Fails(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            raise RuntimeError
+
+    handler = _Fails()
+    root = logging.getLogger("cta")
+    root.addHandler(handler)
+    try:
+        with log.configure("debug"):
+            _logger.info("site", "text")
+            with _logger.span("site", "text"):
+                pass
+    finally:
+        root.removeHandler(handler)
 
 
 _NOTE_CALLS = ("note", "debug_note")
+_RECORD_CALLS = {
+    *("debug", "info", "warning", "warn", "span", "debug_span"),
+    *_NOTE_CALLS,
+}
 
 
 def _log_calls(tree: ast.AST) -> Iterator[ast.Call]:
@@ -828,6 +893,7 @@ def _log_calls(tree: ast.AST) -> Iterator[ast.Call]:
 def test_log_calls_in_cta_follow_the_rules() -> None:
     package = pathlib.Path(cta.__file__).parent
     found = 0
+    texts: list[str] = []
     for path in set(package.rglob("*.py")) - {package / "log.py"}:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for call in _log_calls(tree):
@@ -835,6 +901,14 @@ def test_log_calls_in_cta_follow_the_rules() -> None:
             where = f"{path.name}:{call.lineno}"
             for argument in call.args:
                 assert not isinstance(argument, ast.JoinedStr), where
+            assert isinstance(call.func, ast.Attribute)
+            if call.func.attr not in _RECORD_CALLS:
+                continue
+            message = call.args[1]
+            if isinstance(message, ast.Constant):
+                texts.append(str(message.value))
+                placeholders = re.findall(r"%[\d.]*[sdrf]", texts[-1])
+                assert len(placeholders) == len(call.args) - 2, where
         for block in ast.walk(tree):
             if isinstance(block, ast.With) and any(
                 isinstance(item.context_expr, ast.Call)
@@ -847,3 +921,4 @@ def test_log_calls_in_cta_follow_the_rules() -> None:
                 assert ast.Yield not in inside, f"{path.name}:{block.lineno}"
                 assert ast.YieldFrom not in inside, path.name
     assert found > 200
+    assert len(texts) > 150

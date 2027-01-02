@@ -267,9 +267,16 @@ class ProfileSession:
         """Returns the completed :class:`ProfileResult`, or None."""
         return self._result
 
-    @base.logs_rank
-    def __enter__(self) -> ProfileSession:
-        """Starts the primary profiler (and optional sidecar)."""
+    def _prepare(
+        self,
+    ) -> tuple[
+        plugins.Profiler,
+        base.ProfilerContext,
+        plugins.Profiler | None,
+        base.ProfilerContext | None,
+        tempfile.TemporaryDirectory[str],
+    ]:
+        """Checks the arguments and sets up the folders and contexts."""
         primary = resolve_profiler(self._primary_spec)
         primary_modes = _profiler_modes(primary)
         if "inprocess" not in primary_modes and "sidecar" not in primary_modes:
@@ -350,8 +357,17 @@ class ProfileSession:
             out_dir,
             mode="inprocess",
         )
+        return primary, primary_ctx, sidecar, sidecar_ctx, stage_tmp
 
+    def __enter__(self) -> ProfileSession:
+        """Starts the primary profiler (and optional sidecar)."""
+        with log.fields(**base.rank_fields()):
+            primary, primary_ctx, sidecar, sidecar_ctx, stage_tmp = (
+                self._prepare()
+            )
         sidecar_started = False
+        # cProfile records what is called after the start and before the stop,
+        # so nothing else is called there.
         try:
             if sidecar is not None and sidecar_ctx is not None:
                 self._sidecar_state = sidecar.start(sidecar_ctx)  # type: ignore[attr-defined]
@@ -414,7 +430,6 @@ class ProfileSession:
             return
         yield
 
-    @base.logs_rank
     def __exit__(
         self,
         exc_type: type[BaseException] | None,
@@ -423,28 +438,37 @@ class ProfileSession:
     ) -> None:
         """Stops profilers, then converts on success or discards on failure."""
         assert self._primary is not None
-        assert self._primary_ctx is not None
-        assert self._out_dir is not None
-        sc_raw = self._sidecar_ctx.raw_dir if self._sidecar_ctx else None
-
         duration_s = (time.perf_counter_ns() - self._start_ns) / 1e9
         stop_error: BaseException | None = None
         try:
-            try:
-                self._primary.stop(self._primary_state, self._primary_ctx)  # type: ignore[attr-defined]
-            except BaseException as exc:
-                stop_error = exc
-            finally:
-                if self._sidecar is not None and self._sidecar_ctx is not None:
-                    try:
-                        self._sidecar.stop(  # type: ignore[attr-defined]
-                            self._sidecar_state, self._sidecar_ctx
-                        )
-                    except BaseException as exc:
-                        if stop_error is None:
-                            stop_error = exc
-                        else:
-                            _log_dropped_error(self._sidecar, exc)
+            self._primary.stop(self._primary_state, self._primary_ctx)  # type: ignore[attr-defined]
+        except BaseException as exc:
+            stop_error = exc
+        self._finish(exc_type, stop_error, duration_s)
+
+    @base.logs_rank
+    def _finish(
+        self,
+        exc_type: type[BaseException] | None,
+        stop_error: BaseException | None,
+        duration_s: float,
+    ) -> None:
+        """Does what is left after the primary profiler has stopped."""
+        assert self._primary is not None
+        assert self._primary_ctx is not None
+        assert self._out_dir is not None
+        sc_raw = self._sidecar_ctx.raw_dir if self._sidecar_ctx else None
+        try:
+            if self._sidecar is not None and self._sidecar_ctx is not None:
+                try:
+                    self._sidecar.stop(  # type: ignore[attr-defined]
+                        self._sidecar_state, self._sidecar_ctx
+                    )
+                except BaseException as exc:
+                    if stop_error is None:
+                        stop_error = exc
+                    else:
+                        _log_dropped_error(self._sidecar, exc)
 
             if exc_type is None and stop_error is not None:
                 raise stop_error

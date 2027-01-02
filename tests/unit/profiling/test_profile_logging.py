@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import contextlib
 import inspect
 import os
 import pathlib
@@ -42,7 +43,7 @@ class _Recorded:
     version = "1.0"
     modes: tuple[str, ...] = ("subprocess", "inprocess", "sidecar")
     description = ""
-    stop_error: type[Exception] | None = None
+    stop_error: type[BaseException] | None = None
 
     def build_command(
         self, command: Sequence[str], ctx: base.ProfilerContext
@@ -65,7 +66,7 @@ class _Recorded:
 
 class _FailsToStop(_Recorded):
     name = "fails"
-    stop_error = OSError
+    stop_error: type[BaseException] | None = OSError
 
 
 def _ctx(tmp_path: pathlib.Path, **options: Any) -> base.ProfilerContext:
@@ -232,16 +233,46 @@ def test_a_session_logs_its_steps(tmp_path: pathlib.Path) -> None:
     assert records.data("bundle.done")["rows"]["steps"] == 3
 
 
+@pytest.mark.parametrize("is_logged", [False, True])
+def test_a_cprofile_session_does_not_measure_the_logging(
+    is_logged: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RANK", "1")
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    with (
+        logs.recorded() if is_logged else contextlib.nullcontext(),
+        cta.profile("cprofile", out_dir=tmp_path / "out"),
+    ):
+        sum(range(3))
+    table = pl.read_parquet(
+        tmp_path / "out" / "tables" / "cpu_functions.parquet"
+    )
+    files = ("base.py", "contextlib.py", "log.py", "os.py", "runner.py")
+    measured = [
+        name.split(":")[-1] for name in table["name"] if name.startswith(files)
+    ]
+    assert measured == ["__exit__"]
+
+
+class _Interrupted(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("error", [OSError, _Interrupted])
 @pytest.mark.parametrize("block_fails", [False, True])
 def test_a_session_that_fails_to_stop_discards_once(
-    block_fails: bool, tmp_path: pathlib.Path
+    block_fails: bool,
+    error: type[BaseException],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(_FailsToStop, "stop_error", error)
     out_dir = tmp_path / "out"
     (out_dir / "raw").mkdir(parents=True)
     (out_dir / "raw" / "mine").touch()
     with (
         logs.recorded() as records,
-        pytest.raises(ValueError if block_fails else OSError),
+        pytest.raises(ValueError if block_fails else error),
         cta.profile(
             _FailsToStop(),
             out_dir=out_dir,
