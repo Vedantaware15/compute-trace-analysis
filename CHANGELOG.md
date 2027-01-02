@@ -2,13 +2,13 @@
 
 ## Unreleased
 
-- A mistyped `--opt`, such as `--opt tracee=cuda`, was ignored without a word, so a long capture ran with the wrong settings. CTA now warns before the run and lists the options of the profiler. This also applies to `--sidecar-opt`, `cta.profile` and `cta.profile_command`. A profiler plugin can list its options in `option_names`; without a list it is not checked (#177).
+- A mistyped `--opt`, such as `--opt tracee=cuda`, was ignored without a word, so a long capture ran with the wrong settings. CTA now warns before the run and lists the options of the profiler. This also applies to `--sidecar-opt`, `cta.profile` and `cta.profile_command`. A profiler plugin can list its options in `option_names`; without a list it is not checked (#176).
 
-- When a profiler in `with cta.profile(..., keep_raw=True)` failed to stop and the folder already held a `raw` folder, the raw files were saved twice, in two `failed_` folders. They are now saved once (#177).
+- When a profiler in `with cta.profile(..., keep_raw=True)` failed to stop and the folder already held a `raw` folder, the raw files were saved twice, in two `failed_` folders. They are now saved once (#176).
 
-- When `cta compare` got `--gate` more than once, only the last one counted, so a regression that an earlier gate should have caught passed with exit code 0. Every `--gate` now counts, and each can still hold several gates separated by commas. Two different limits for the same metric, also in one list, are now an error. Before, the last one won (#177).
+- When `cta compare` got `--gate` more than once, only the last one counted, so a regression that an earlier gate should have caught passed with exit code 0. Every `--gate` now counts, and each can still hold several gates separated by commas. Two different limits for the same metric, also in one list, are now an error. Before, the last one won (#176).
 
-- `--ranks 7` on a trace with four ranks gave a table of zeros without a word. CTA now warns about each rank or device you ask for that a trace has no data for, and says which ones it has. It also warns when a device exists but not on the ranks you chose. The exit code stays the same (#177).
+- `--ranks 7` on a trace with four ranks gave a table of zeros without a word. CTA now warns about each rank or device you ask for that a trace has no data for, and says which ones it has. It also warns when a device exists but not on the ranks you chose. The exit code stays the same (#176).
 
 - When several files of one run had the same rank, for example because a folder held two runs, CTA added them up as one run without a word. It now warns and names the first file and rank, unless the step numbers in the files differ, as in the files of a PyTorch `schedule` with `repeat`. This applies to Kineto, Nsight Systems, Chakra, GOAL and CTA bundles (#176).
 
@@ -16,9 +16,9 @@
 
 - `cta plot` printed the warning that `--warmup-steps` is larger than the number of steps up to four times. `cta plot` and `cta compare` now print it once for each run and start it with the run's label. When a run has traces in several formats, only the one that is used is checked (#176).
 
-- A label with the name of a result column replaced data without a word. With `--labels a,delta`, the kernel tables showed the difference in the place of the second run's times. Others, such as `a,a_count`, crashed with a Polars error. Both are now an error that asks for other labels (#177).
+- A label with the name of a result column replaced data without a word. With `--labels a,delta`, the kernel tables showed the difference in the place of the second run's times. Others, such as `a,a_count`, crashed with a Polars error. Both are now an error that asks for other labels (#167).
 
-- `cta analyze 'run/*/trace.json'`, with the pattern in quotes, crashed with a Polars error. The run got the label `*`, which Polars reads as "every column". A label such as `*` or `^a.*$` given with `--labels` or in a manifest crashed too. Any such label now works. A folder in the pattern that is only a wildcard no longer names the run, so the label here is `run` (#177).
+- `cta analyze 'run/*/trace.json'`, with the pattern in quotes, crashed with a Polars error. The run got the label `*`, which Polars reads as "every column". A label such as `*` or `^a.*$` given with `--labels` or in a manifest crashed too. Any such label now works. A folder in the pattern that is only a wildcard no longer names the run, so the label here is `run` (#176).
 
 - When the traces of two runs had the same file name and both lacked step markers, only one warning was printed. Each run now gets its own, which starts with the run's label in the report. This also applies to `cta.compare` in Python (#176).
 
