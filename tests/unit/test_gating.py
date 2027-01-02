@@ -533,3 +533,13 @@ def test_gate_without_a_change_is_not_logged_as_checked() -> None:
         gating.evaluate_gates(_aspects(_pair("m", None)), {"m": 5.0})
         gating.unevaluated_gate_details(_aspects(_pair("m", 1.0)), {"m": 5.0})
     assert not records.of("gate.checked")
+
+
+def test_same_limit_given_twice_is_one_gate() -> None:
+    assert gating.parse_gate_spec("m:5, m :+5%,n:1,,m:-5") == {"m": 5, "n": 1}
+
+
+@pytest.mark.parametrize("spec", ["m:5,m:10", "m:5%,n:1, m :-10%"])
+def test_two_limits_for_one_metric_are_rejected(spec: str) -> None:
+    with pytest.raises(ValueError, match=r"'m' has two thresholds: 5% and"):
+        gating.parse_gate_spec(spec)

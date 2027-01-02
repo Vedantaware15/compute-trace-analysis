@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- When `cta compare` got `--gate` more than once, only the last one counted, so a regression that an earlier gate should have caught passed with exit code 0. Every `--gate` now counts, and each can still hold several gates separated by commas. Two different limits for the same metric, also in one list, are now an error. Before, the last one won (#177).
+
+- `--ranks 7` on a trace with four ranks gave a table of zeros without a word. CTA now warns about each rank or device you ask for that a trace has no data for, and says which ones it has. It also warns when a device exists but not on the ranks you chose. The exit code stays the same (#177).
+
 - When several files of one run had the same rank, for example because a folder held two runs, CTA added them up as one run without a word. It now warns and names the first file and rank, unless the step numbers in the files differ, as in the files of a PyTorch `schedule` with `repeat`. This applies to Kineto, Nsight Systems, Chakra, GOAL and CTA bundles (#176).
 
 - A Kineto trace with GPU work but no `ProfilerStep` markers was treated as one step without a word, so `--warmup-steps` and `--max-steps` did nothing. CTA now warns about it, as it did for Nsight Systems and JAX traces (#176).

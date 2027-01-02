@@ -62,6 +62,7 @@ The command exits with code 2 if the candidate is more than 5% worse than the ba
 
 - "Worse" depends on the metric: longer for `mean_step_ms`, lower for `throughput_per_s`. The sign of the number is ignored.
 - With several candidates, each one is checked against the baseline.
+- For several gates, repeat the option or use commas: `--gate "mean_step_ms:5%,total_kernel_ms:10%"`. Two different limits for the same metric are an error.
 - A gate on a metric without a percent change is an error. That happens when a run doesn't have the metric, or when the baseline is 0 and the candidate isn't. `--allow-missing-gates` skips such gates.
 
 ## What a regression costs
@@ -133,7 +134,7 @@ WARNING engine: gates not checked, because no aspect reports them metrics=["p99_
 
 The `adapters` lines say what the reader of a format guessed or left out. With `-vv` they also say which rank each file got and why. These lines are saved with the cached tables, so you see them on every run. The ones that were repeated from the cache end in `from_cache=true`.
 
-A `WARNING` is something that probably makes the result differ from what you wanted, such as a gate that was not checked, a rank in `--ranks` that the trace doesn't have, or the same trace given twice.
+A `WARNING` is something that probably makes the result differ from what you wanted, such as a gate that was not checked, or the same trace given twice.
 
 `--log-file` adds to the file if it is already a CTA log, and refuses any other file. Each line is a JSON object. In a script, use the `event` name and the fields in `data`, because the text in `msg` can change:
 
@@ -145,7 +146,7 @@ jq -r 'select(.event == "gate.checked") | .data | [.metric, .candidate, .regress
 jq -r 'select(.event == "aspect.run") | [.data.dur_ms, .data.aspect] | @tsv' run.jsonl | sort -n  # the time of each aspect
 ```
 
-CTA prints a warning, for example about a trace without step markers, as one line on stderr, also without these options. The log file gets it too:
+CTA prints a warning, for example about a trace without step markers or without a rank you asked for with `--ranks`, as one line on stderr, also without these options. The log file gets it too:
 
 ```bash
 jq -c 'select(.level == "warning") | [.msg, .data]' run.jsonl

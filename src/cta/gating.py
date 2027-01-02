@@ -37,8 +37,8 @@ def parse_gate_spec(spec: str | None) -> dict[str, float]:
         Metric name -> threshold in percent; empty for an empty spec.
 
     Raises:
-        ValueError: An item has no ``:`` or its threshold is not a finite
-            number.
+        ValueError: An item has no ``:``, its threshold is not a finite
+            number, or a metric has two different thresholds.
     """
     if not spec:
         return {}
@@ -53,7 +53,13 @@ def parse_gate_spec(spec: str | None) -> dict[str, float]:
                 "e.g. 'p99_latency_ms:+5%'"
             )
         metric, threshold_text = gate.split(":", 1)
-        gates[metric.strip()] = parse_gate_threshold(metric, threshold_text)
+        threshold = parse_gate_threshold(metric, threshold_text)
+        metric = metric.strip()
+        if abs(gates.setdefault(metric, threshold)) != abs(threshold):
+            raise ValueError(
+                f"Gate '{metric}' has two thresholds: {gates[metric]:g}% and "
+                f"{threshold:g}%"
+            )
     return gates
 
 

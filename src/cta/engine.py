@@ -605,6 +605,7 @@ def run_comparison(
         }
         _log_formats(group_tuple, tables, needed)
         step_slicing.log_limits(group_tuple, tables, config, needed)
+        step_slicing.warn_about_missing(group_tuple, tables, config, needed)
         _warn_about_ignored_warmup(group_tuple, tables, config)
         results = _run_aspects(aspect_names, group_tuple, tables, config)
 

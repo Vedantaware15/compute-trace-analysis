@@ -48,13 +48,14 @@ def compare_command(
         ),
     ] = None,
     gate: Annotated[
-        str | None,
+        list[str] | None,
         typer.Option(
             "--gate",
             "-g",
             help=(
                 "Regression gates, e.g. 'p99_latency_ms:5%': fail if any "
-                "candidate gets more than 5% worse. The sign is ignored."
+                "candidate gets more than 5% worse. The sign is ignored. "
+                "Repeat it or separate gates with commas."
             ),
         ),
     ] = None,
@@ -195,7 +196,7 @@ def compare_command(
     output.check_output_format(output_format)
     output.check_export_formats(out_dir, export)
     try:
-        gates = gating.parse_gate_spec(gate)
+        gates = gating.parse_gate_spec(",".join(gate or ()))
     except ValueError as exc:
         raise typer.BadParameter(str(exc), param_hint="--gate") from exc
     cost_options = {

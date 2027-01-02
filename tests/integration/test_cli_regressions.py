@@ -757,9 +757,10 @@ groups:
 config: {gates: {mean_step_ms: 5}, ranks: [1]}
 """
     )
-    result = cli_runner.invoke(
-        cli_app.app, ["compare", f"--manifest={manifest_path}", *_COST_ARGS]
-    )
+    with pytest.warns(RuntimeWarning, match="a #0: --ranks asks for 1"):
+        result = cli_runner.invoke(
+            cli_app.app, ["compare", f"--manifest={manifest_path}", *_COST_ARGS]
+        )
     assert result.exit_code == 2, result.output
     assert "skipped, 1 run each)" in " ".join(result.stdout.split())
 
@@ -854,3 +855,52 @@ def test_manifest_cli_reports_invalid_input(
     assert "error:" in result.output.lower()
     assert key in result.output
     assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize(
+    "gates",
+    [
+        ["--gate=mean_step_ms:5", "--gate=total_steps:5"],
+        ["--gate=total_steps:5", "-g", "mean_step_ms:5%"],
+        ["--gate=total_steps:5,mean_step_ms:5", "--gate=p99_step_ms:90"],
+    ],
+)
+def test_every_gate_option_counts(
+    slower_runs: pathlib.Path, gates: list[str]
+) -> None:
+    code, stdout, _ = _compare_slower(slower_runs, *gates)
+    assert code == 2
+    assert "Gate failed on 'mean_step_ms'" in stdout
+    others = [gate for gate in gates if "mean_step_ms" not in gate]
+    code, stdout, _ = _compare_slower(slower_runs, others[0])
+    assert (code, "Gate failed" in stdout) == (0, False)
+
+
+@pytest.mark.parametrize(
+    ("second", "message"),
+    [
+        ("--gate=mean_step_ms:50", "has two thresholds: 5% and 50%"),
+        ("--gate=total_steps", "Invalid gate 'total_steps'"),
+    ],
+)
+def test_second_gate_option_is_checked(
+    slower_runs: pathlib.Path, second: str, message: str
+) -> None:
+    code, _, stderr = _compare_slower(
+        slower_runs, "--gate=mean_step_ms:5", second
+    )
+    assert code == 2
+    assert message in " ".join(stderr.replace("│", " ").split())
+
+
+def test_every_gate_option_is_added_to_the_manifest_gates(
+    slower_runs: pathlib.Path,
+) -> None:
+    manifest_path = slower_runs / "gates.yaml"
+    manifest_path.write_text(_YAML_MANIFEST.format(cost="null"))
+    args = ["compare", f"--manifest={manifest_path}"]
+    args += ["--gate=mean_step_ms:90", "--gate=p99_step_ms:5"]
+    result = cli_runner.invoke(cli_app.app, args)
+    assert result.exit_code == 2
+    assert "Gate failed on 'p99_step_ms'" in result.stdout
+    assert "Gate failed on 'mean_step_ms'" not in result.stdout

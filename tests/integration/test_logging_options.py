@@ -736,3 +736,32 @@ def test_plot_command_logs_what_it_draws_and_skips(
     assert drawn <= built
     files = {r["data"]["file"] for r in records.of("plot.draw")}
     assert {pathlib.Path(file).stem for file in files} == drawn
+
+
+def test_rank_that_a_trace_lacks_is_printed_without_logging(
+    traces: list[str],
+) -> None:
+    result = _run("compare", *traces, "--ranks", "0,7,8")
+    assert result.returncode == 0
+    assert result.stderr.splitlines() == [
+        "warning: a: --ranks asks for 7-8, but the trace has 0",
+        "warning: b: --ranks asks for 7-8, but the trace has 0",
+    ]
+    assert _run("compare", *traces, "--ranks", "0").stderr == ""
+
+
+def test_plot_of_a_manifest_warns_once_about_a_missing_device(
+    traces: list[str], tmp_path: pathlib.Path
+) -> None:
+    manifest_path = tmp_path / "m.yaml"
+    manifest_path.write_text(
+        f"groups: [{{label: a, path: {traces[0]}}}]\n"
+        "config: {devices: [0, 5]}\n"
+    )
+    command = ["plot", "--manifest", str(manifest_path), "--kind", "all"]
+    command += ["--format", "svg", "--out-dir", str(tmp_path / "figs")]
+    result = _run(*command, *traces[2:])
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.splitlines() == [
+        "warning: a: --devices asks for 5, but the trace has 0"
+    ]

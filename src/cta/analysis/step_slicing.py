@@ -7,7 +7,7 @@ view of a trace slices warm-up and step limits the same way.
 from __future__ import annotations
 
 import collections
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import dataclasses
 import logging
 import pathlib
@@ -379,28 +379,103 @@ def _limit_table(
     return rows, left[0] if name == "steps" else left[1]
 
 
-def _log_missing(
-    group: models.TrialGroup,
-    option: str,
-    requested: Sequence[int],
-    present: dict[int, set[int]],
+def _ids(rows: pl.DataFrame, column: str) -> set[int]:
+    return set(rows[column].drop_nulls().unique().to_list())
+
+
+def _ranks_and_devices(
+    table_paths: Mapping[str, pathlib.Path],
+    config: models.AnalysisConfig,
+    needed: set[str],
+) -> dict[str, set[int]]:
+    """Returns the ranks of one trial, and the devices of the requested ranks.
+
+    Returns:
+        The numbers by option name, without the options that don't apply: no
+        table has the column, or the trial has none of the requested ranks.
+    """
+    found: dict[str, set[int]] = {}
+    for name in _LIMITED_TABLES:
+        trace_format = first_format(table_paths, name)
+        if name not in needed or trace_format is None:
+            continue
+        rows = cache.read_table(table_paths[f"{trace_format}.{name}"])
+        if config.ranks is not None and "rank" in rows.columns:
+            found.setdefault("ranks", set()).update(_ids(rows, "rank"))
+            rows = rows.filter(pl.col("rank").is_in(list(config.ranks)))
+        if config.devices is not None and "device" in rows.columns:
+            found.setdefault("devices", set()).update(_ids(rows, "device"))
+    if "ranks" in found and found["ranks"].isdisjoint(config.ranks or ()):
+        found.pop("devices", None)
+    return found
+
+
+def _as_ranges(numbers: Iterable[int]) -> str:
+    """Formats numbers like ``0-3, 7``."""
+    ranges: list[list[int]] = []
+    for number in sorted(numbers):
+        if ranges and number == ranges[-1][1] + 1:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+    return ", ".join(
+        str(first) if first == last else f"{first}-{last}"
+        for first, last in ranges
+    )
+
+
+def warn_about_missing(
+    groups: Sequence[models.TrialGroup],
+    tables: Mapping[str, Sequence[Mapping[str, pathlib.Path]]],
+    config: models.AnalysisConfig,
+    needed: set[str],
 ) -> None:
-    """Warns in the log about requested ranks or devices without any rows."""
-    missing = {
-        trial: set(requested) - values
-        for trial, values in present.items()
-        if set(requested) - values
-    }
-    if missing:
-        _log.warning(
-            "slice.missing",
-            "the traces don't have all of the requested ranks or devices",
-            group=group.label,
-            option=option,
-            missing=sorted(set().union(*missing.values())),
-            present=sorted(set().union(*present.values())),
-            trials=list(missing),
-        )
+    """Warns about requested ranks and devices that a trace has no data for.
+
+    Their metrics are 0, which looks like a result. Call it like
+    :func:`log_limits`.
+
+    Args:
+        groups: The groups of the run.
+        tables: Per group id, one mapping of table key to Parquet path per
+            trial.
+        config: Rank and device options; without them, nothing is read.
+        needed: Bare names of the tables that the aspects of the run need.
+    """
+    requested = {"ranks": config.ranks, "devices": config.devices}
+    if not any(requested.values()):
+        return
+    for group in groups:
+        trials_by_gap: dict[
+            tuple[str, tuple[int, ...], tuple[int, ...]], list[int]
+        ] = {}
+        for index, table_paths in enumerate(tables[group.group_id]):
+            found = _ranks_and_devices(table_paths, config, needed)
+            for option, present in found.items():
+                absent = sorted(set(requested[option] or ()) - present)
+                if absent:
+                    shown = sorted(number for number in present if number >= 0)
+                    gap = (option, tuple(absent), tuple(shown))
+                    trials_by_gap.setdefault(gap, []).append(index)
+        for (option, missing, others), trials in trials_by_gap.items():
+            label = group.label
+            if len(trials) < len(group.trials):
+                label += f" #{_as_ranges(trials)}"
+            within_ranks = option == "devices" and config.ranks is not None
+            log.warn(
+                "slice.missing",
+                "%s: --%s asks for %s, but %s %s",
+                label,
+                option,
+                _as_ranges(missing),
+                "the requested ranks have" if within_ranks else "the trace has",
+                _as_ranges(others) or "none",
+                group=group.label,
+                option=option,
+                missing=missing,
+                present=others,
+                trials=trials,
+            )
 
 
 def log_limits(
@@ -438,15 +513,9 @@ def log_limits(
             options=given,
         )
         return
-    requested: dict[str, Sequence[int]] = {}
-    if config.ranks is not None:
-        requested["rank"] = config.ranks
-    if config.devices is not None:
-        requested["device"] = config.devices
     for group in groups:
         before: collections.Counter[str] = collections.Counter()
         after: collections.Counter[str] = collections.Counter()
-        present: dict[str, dict[int, set[int]]] = {c: {} for c in requested}
         for trial, table_paths in enumerate(tables[group.group_id]):
             for name in names:
                 limited = _limit_table(name, table_paths, config, needed)
@@ -464,11 +533,6 @@ def log_limits(
                     before=rows.height,
                     after=left.height,
                 )
-                for column in requested.keys() & set(rows.columns):
-                    ids = rows[column].drop_nulls().unique()
-                    present[column].setdefault(trial, set()).update(
-                        ids.filter(ids >= 0).to_list()
-                    )
         if not before:
             continue
         _log.info(
@@ -478,8 +542,6 @@ def log_limits(
             before=dict(before),
             after=dict(after),
         )
-        for column, values in requested.items():
-            _log_missing(group, f"{column}s", values, present[column])
 
 
 def step_of(times_ns: np.ndarray, steps: pl.DataFrame | None) -> np.ndarray:

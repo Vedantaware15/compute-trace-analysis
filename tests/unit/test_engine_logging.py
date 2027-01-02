@@ -9,14 +9,17 @@ import json
 import pathlib
 import shutil
 from typing import Any
+import warnings
 
 import polars as pl
 import pytest
 
 import cta
 from cta import engine
+from cta import log
 from cta import models
 from cta import plugins
+from cta.analysis import step_slicing
 from cta.ingest import cache
 from tests._fixtures import chakra
 from tests._fixtures import goal
@@ -271,7 +274,7 @@ def test_log_says_what_the_options_leave_of_each_group(
     assert not [r for r in records if r["event"].startswith("slice.")]
 
 
-def test_ranks_and_devices_that_a_trace_lacks_are_a_warning(
+def test_ranks_and_devices_that_a_trace_lacks_give_a_warning(
     tmp_path: pathlib.Path,
 ) -> None:
     for name, ranks in (("x", 2), ("y", 1), ("z", 2)):
@@ -279,35 +282,95 @@ def test_ranks_and_devices_that_a_trace_lacks_are_a_warning(
         for rank in range(ranks):
             kineto.write_trace(tmp_path / name / f"t.rank{rank}.json")
     trials = [tmp_path / name for name in ("x", "y", "z")]
-    with logs.recorded() as records:
+    with logs.recorded() as records, pytest.warns(log.CtaWarning) as warned:
         cta.analyze(
             trials, label="g", ranks=[1], devices=[0, 4], cache_dir=tmp_path
         )
     found = records.of("slice.missing")
+    assert [str(warning.message) for warning in warned] == [
+        "g #0, 2: --devices asks for 4, but the requested ranks have 0",
+        "g #1: --ranks asks for 1, but the trace has 0",
+    ]
     assert [record["level"] for record in found] == ["warning"] * 2
     assert [record["data"] for record in found] == [
-        {
-            "group": "g",
-            "option": "ranks",
-            "missing": [1],
-            "present": [0, 1],
-            "trials": [1],
-        },
         {
             "group": "g",
             "option": "devices",
             "missing": [4],
             "present": [0],
-            "trials": [0, 1, 2],
+            "trials": [0, 2],
+        },
+        {
+            "group": "g",
+            "option": "ranks",
+            "missing": [1],
+            "present": [0],
+            "trials": [1],
         },
     ]
+
+
+def _warnings_about(
+    tables: dict[str, pl.DataFrame], folder: pathlib.Path, **options: Any
+) -> list[str]:
+    paths = {name: folder / f"{name}.parquet" for name in tables}
+    for name, table in tables.items():
+        table.write_parquet(paths[name])
+    group = models.TrialGroup("a", "a", (models.RunBundle("a", "a", {}),))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        step_slicing.warn_about_missing(
+            [group],
+            {"a": [paths]},
+            models.AnalysisConfig(**options),
+            {"kernels", "network_ops", "steps"},
+        )
+    return [str(warning.message) for warning in caught]
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, []),
+        ({"ranks": (0, 1), "devices": (0, 1)}, []),
+        ({"ranks": (), "devices": (5,)}, []),
+        ({"devices": (-1, 1)}, []),
+        ({"devices": (5,)}, ["a: --devices asks for 5, but the trace has 0-1"]),
+        (
+            {"ranks": (1,), "devices": (0,)},
+            ["a: --devices asks for 0, but the requested ranks have 1"],
+        ),
+        (
+            {"ranks": (0, 3, 4, 5, 7)},
+            ["a: --ranks asks for 3-5, 7, but the trace has 0-1"],
+        ),
+        (
+            {"ranks": (9,), "devices": (9,)},
+            ["a: --ranks asks for 9, but the trace has 0-1"],
+        ),
+    ],
+)
+def test_warning_says_what_the_trace_has(
+    tmp_path: pathlib.Path, options: dict[str, Any], expected: list[str]
+) -> None:
+    tables = {
+        "kineto.kernels": pl.DataFrame({"rank": [0, 1], "device": [0, 1]}),
+        "kineto.network_ops": pl.DataFrame({"rank": [0], "device": [-1]}),
+    }
+    assert _warnings_about(tables, tmp_path, **options) == expected
+
+
+def test_trace_without_gpu_work_has_no_devices(tmp_path: pathlib.Path) -> None:
+    empty = pl.DataFrame(schema={"rank": pl.Int32, "device": pl.Int32})
+    found = _warnings_about({"jax.kernels": empty}, tmp_path, devices=(0,))
+    assert found == ["a: --devices asks for 0, but the trace has none"]
 
 
 def test_devices_are_not_missing_when_no_kernels_are_read(
     run: dict[str, Any],
 ) -> None:
     with logs.recorded() as records:
-        cta.compare(**run, aspects=["latency"], devices=[0], ranks=[0])
+        cta.compare(**run, aspects=["latency"], devices=[5], ranks=[0])
     assert not records.of("slice.missing")
     assert records.of("slice.done")[0]["data"]["before"] == {"steps": 3}
 
@@ -450,6 +513,7 @@ def test_number_of_records_does_not_depend_on_the_size_of_a_trace(
     assert events[0] == events[1]
 
 
+@pytest.mark.filterwarnings("ignore:.*--ranks asks for 3")
 def test_two_runs_log_the_same_records(run: dict[str, Any]) -> None:
     run |= {"ranks": [0, 3], "max_steps": 2, "gates": {"mean_step_ms": 5}}
     cta.compare(**run)
