@@ -14,7 +14,7 @@
 
 - A Kineto trace with GPU work but no `ProfilerStep` markers was treated as one step without a word, so `--warmup-steps` and `--max-steps` did nothing. CTA now warns about it, as it did for Nsight Systems and JAX traces (#176).
 
-- `cta plot` printed the warning that `--warmup-steps` is larger than the number of steps up to four times. It is now printed once (#176).
+- `cta plot` printed the warning that `--warmup-steps` is larger than the number of steps up to four times. `cta plot` and `cta compare` now print it once for each run and start it with the run's label. When a run has traces in several formats, only the one that is used is checked (#176).
 
 - A label with the name of a result column replaced data without a word. With `--labels a,delta`, the kernel tables showed the difference in the place of the second run's times. Others, such as `a,a_count`, crashed with a Polars error. Both are now an error that asks for other labels (#177).
 

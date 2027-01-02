@@ -335,6 +335,7 @@ def _warnings_about(
         ({"ranks": (0, 1), "devices": (0, 1)}, []),
         ({"ranks": (), "devices": (5,)}, []),
         ({"devices": (-1, 1)}, []),
+        ({"ranks": ()}, []),
         ({"devices": (5,)}, ["a: --devices asks for 5, but the trace has 0-1"]),
         (
             {"ranks": (1,), "devices": (0,)},
@@ -364,6 +365,51 @@ def test_trace_without_gpu_work_has_no_devices(tmp_path: pathlib.Path) -> None:
     empty = pl.DataFrame(schema={"rank": pl.Int32, "device": pl.Int32})
     found = _warnings_about({"jax.kernels": empty}, tmp_path, devices=(0,))
     assert found == ["a: --devices asks for 0, but the trace has none"]
+
+
+def test_ranks_are_not_missing_from_a_trace_without_rows(
+    tmp_path: pathlib.Path,
+) -> None:
+    empty = pl.DataFrame(schema={"rank": pl.Int32, "device": pl.Int32})
+    tables = {"nsys.kernels": empty}
+    assert _warnings_about(tables, tmp_path, ranks=(0,)) == []
+    assert _warnings_about(tables, tmp_path, ranks=(0,), devices=(0,)) == [
+        "a: --devices asks for 0, but the requested ranks have none"
+    ]
+
+
+def test_warmup_is_checked_in_the_steps_that_are_used(
+    tmp_path: pathlib.Path, recwarn: pytest.WarningsRecorder
+) -> None:
+    nsys.write_sqlite(tmp_path / "run" / "a.sqlite", steps=4)
+    kineto.write_trace(tmp_path / "run" / "b.json", steps=2)
+    report = cta.analyze(
+        tmp_path / "run", warmup_steps=3, cache_dir=tmp_path / "cache"
+    )
+    steps = report.aspects["latency"].summary.filter(metric="total_steps")
+    assert steps["run"].item() == 1
+    assert not recwarn
+
+
+def test_ignored_warmup_names_the_run_and_its_trials(
+    tmp_path: pathlib.Path,
+) -> None:
+    for name, steps in (("a", 2), ("b", 5), ("c", 2), ("d", 2)):
+        kineto.write_trace(tmp_path / f"{name}.json", steps=steps)
+    paths = {name: tmp_path / f"{name}.json" for name in "abcd"}
+    with pytest.warns(log.CtaWarning) as caught:
+        cta.compare(
+            [paths["a"], paths["b"], paths["c"]],
+            paths["d"],
+            labels=["x", "y"],
+            warmup_steps=4,
+            cache_dir=tmp_path / "cache",
+        )
+    texts = [str(warning.message) for warning in caught]
+    assert [text.split(" but ")[0] for text in texts] == [
+        "x #0, 2: --warmup-steps=4",
+        "y: --warmup-steps=4",
+    ]
 
 
 def test_devices_are_not_missing_when_no_kernels_are_read(

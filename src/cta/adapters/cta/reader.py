@@ -212,7 +212,7 @@ class CtaBundleAdapter:
                     ranks_by_table.setdefault(str(table_name), []).append(
                         (
                             f"{manifest_path.parent.name}/{manifest_path.name}",
-                            set(frame["rank"].unique().to_list()),
+                            set(frame["rank"].drop_nulls().unique().to_list()),
                             set(),
                         )
                     )

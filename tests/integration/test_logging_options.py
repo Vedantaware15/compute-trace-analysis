@@ -541,7 +541,7 @@ def test_log_file_of_a_python_session_gets_every_warning(
 @pytest.mark.parametrize(
     "command", [["compare"], ["plot", "--kind", "all", "--format", "svg"]]
 )
-def test_ignored_warmup_is_printed_once_and_logged_once_per_trace(
+def test_ignored_warmup_is_printed_and_logged_once_per_trace(
     command: list[str], traces: list[str], tmp_path: pathlib.Path
 ) -> None:
     log_file = tmp_path / "run.jsonl"
@@ -550,12 +550,12 @@ def test_ignored_warmup_is_printed_once_and_logged_once_per_trace(
         *("--out-dir", str(tmp_path / "out"), "--log-file", str(log_file)),
     )
     assert result.returncode == 0, result.stderr
-    assert result.stderr.count("nothing was skipped") == 1
+    assert result.stderr.count("nothing was skipped") == 2
     logged = [json.loads(line) for line in _lines(log_file)]
     warned = [r["data"] for r in logged if r["level"] == "warning"]
-    assert [(w["group"], w["trial"], w["format"]) for w in warned] == [
-        ("a", 0, "kineto"),
-        ("b", 0, "kineto"),
+    assert [(w["group"], w["trials"], w["format"]) for w in warned] == [
+        ("a", [0], "kineto"),
+        ("b", [0], "kineto"),
     ]
     assert {w["warmup_steps"] for w in warned} == {1000}
 

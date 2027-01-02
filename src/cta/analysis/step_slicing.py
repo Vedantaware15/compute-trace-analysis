@@ -28,7 +28,8 @@ _log = log.get_logger(__name__)
 TIMELINE_FORMATS = ("nsys", "kineto", "jax", "trtexec_timing", "cta")
 
 # The tables that the rank, device and step options apply to.
-_LIMITED_TABLES = ("steps", "kernels", "network_ops", "cpu_functions")
+_STEP_LIMITED_TABLES = ("steps", "kernels", "network_ops")
+_LIMITED_TABLES = (*_STEP_LIMITED_TABLES, "cpu_functions")
 
 
 def _step_windows(steps: pl.DataFrame) -> pl.DataFrame:
@@ -392,7 +393,8 @@ def _ranks_and_devices(
 
     Returns:
         The numbers by option name, without the options that don't apply: no
-        table has the column, or the trial has none of the requested ranks.
+        table has the column, the tables have no rows that could have a rank,
+        or the trial has none of the requested ranks.
     """
     found: dict[str, set[int]] = {}
     for name in _LIMITED_TABLES:
@@ -405,7 +407,10 @@ def _ranks_and_devices(
             rows = rows.filter(pl.col("rank").is_in(list(config.ranks)))
         if config.devices is not None and "device" in rows.columns:
             found.setdefault("devices", set()).update(_ids(rows, "device"))
-    if "ranks" in found and found["ranks"].isdisjoint(config.ranks or ()):
+    if not found.get("ranks", True):
+        # Without rows, no rank could be found.
+        del found["ranks"]
+    elif "ranks" in found and found["ranks"].isdisjoint(config.ranks or ()):
         found.pop("devices", None)
     return found
 
@@ -422,6 +427,59 @@ def _as_ranges(numbers: Iterable[int]) -> str:
         str(first) if first == last else f"{first}-{last}"
         for first, last in ranges
     )
+
+
+def _trials_label(group: models.TrialGroup, trials: Sequence[int]) -> str:
+    """Names a group, and which of its trials if it is not all of them."""
+    if len(trials) == len(group.trials):
+        return group.label
+    return f"{group.label} #{_as_ranges(trials)}"
+
+
+def warn_about_ignored_warmup(
+    groups: Sequence[models.TrialGroup],
+    tables: Mapping[str, Sequence[Mapping[str, pathlib.Path]]],
+    config: models.AnalysisConfig,
+) -> None:
+    """Warns about traces with too few steps to skip the warm-up.
+
+    Aspects and plots slice the same table many times, so they don't warn.
+
+    Args:
+        groups: The groups of the run.
+        tables: Per group id, one mapping of table key to Parquet path per
+            trial.
+        config: Rank and step options.
+    """
+    if config.warmup_steps <= 0:
+        return
+    for group in groups:
+        trials_by_steps: dict[tuple[str, int], list[int]] = {}
+        for index, table_paths in enumerate(tables[group.group_id]):
+            used = (first_format(table_paths, n) for n in _STEP_LIMITED_TABLES)
+            for trace_format in dict.fromkeys(used):
+                path = table_paths.get(f"{trace_format}.steps")
+                if trace_format is None or path is None:
+                    continue
+                longest = steps_on_longest_rank(cache.read_table(path), config)
+                if 0 < longest <= config.warmup_steps:
+                    trials_by_steps.setdefault(
+                        (trace_format, longest), []
+                    ).append(index)
+        for (trace_format, longest), trials in trials_by_steps.items():
+            log.warn(
+                "slice.warmup_ignored",
+                "%s: --warmup-steps=%d but a rank has at most %d step(s) "
+                "(no NVTX step markers?); nothing was skipped.",
+                _trials_label(group, trials),
+                config.warmup_steps,
+                longest,
+                group=group.label,
+                trials=trials,
+                format=trace_format,
+                warmup_steps=config.warmup_steps,
+                steps_on_longest_rank=longest,
+            )
 
 
 def warn_about_missing(
@@ -458,14 +516,11 @@ def warn_about_missing(
                     gap = (option, tuple(absent), tuple(shown))
                     trials_by_gap.setdefault(gap, []).append(index)
         for (option, missing, others), trials in trials_by_gap.items():
-            label = group.label
-            if len(trials) < len(group.trials):
-                label += f" #{_as_ranges(trials)}"
             within_ranks = option == "devices" and config.ranks is not None
             log.warn(
                 "slice.missing",
                 "%s: --%s asks for %s, but %s %s",
-                label,
+                _trials_label(group, trials),
                 option,
                 _as_ranges(missing),
                 "the requested ranks have" if within_ranks else "the trace has",

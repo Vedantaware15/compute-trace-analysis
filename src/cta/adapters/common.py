@@ -7,7 +7,7 @@ reading the rank out of a per-rank file name.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Iterable, Sequence, Set
 import gzip
 import itertools
 import pathlib
@@ -95,7 +95,7 @@ def rank_and_source(path: pathlib.Path, fallback: int) -> tuple[int, str]:
 
 
 def note_ranks(
-    ranks: Mapping[pathlib.Path, tuple[int, str]],
+    placed: Sequence[tuple[pathlib.Path, int, str]],
     sizes: Iterable[int] | None = None,
     steps: Iterable[Set[int]] | None = None,
 ) -> set[int]:
@@ -104,8 +104,9 @@ def note_ranks(
     Warns about files with the same rank, see ``warn_shared_ranks``.
 
     Args:
-        ranks: Each trace file's first rank, and whether that comes from the
-            ``"trace"``, the file's ``"name"`` or its ``"position"``.
+        placed: Each trace file, its first rank, and whether that comes from
+            the ``"trace"``, the file's ``"name"`` or its ``"position"``. A
+            file that was given twice is in the list twice.
         sizes: The number of ranks in each file, if that can be more than one.
         steps: The step numbers in each file, if the format has them.
 
@@ -114,8 +115,8 @@ def note_ranks(
     """
     held = [
         (path.name, set(range(rank, rank + size)))
-        for (path, (rank, _)), size in zip(
-            ranks.items(), sizes or itertools.repeat(1), strict=False
+        for (path, rank, _), size in zip(
+            placed, sizes or itertools.repeat(1), strict=False
         )
     ]
     numbers = set[int]().union(*(own for _, own in held))
@@ -123,24 +124,22 @@ def note_ranks(
         "ranks.assigned",
         "%d rank(s) in %d file(s)",
         len(numbers),
-        len(ranks),
+        len(placed),
         files=[
             {"name": name, "ranks": sorted(own), "source": source}
-            for (name, own), (_, source) in zip(
-                held, ranks.values(), strict=True
-            )
+            for (name, own), (*_, source) in zip(held, placed, strict=True)
         ],
     )
-    if len(ranks) < 2:
+    if len(placed) < 2:
         return numbers
-    guessed = sum(source == "position" for _, source in ranks.values())
+    guessed = sum(source == "position" for *_, source in placed)
     if guessed:
         cache.note(
             "ranks.guessed",
             "%d of %d files don't say their rank, so it follows from their "
             "place in the list of files",
             guessed,
-            len(ranks),
+            len(placed),
         )
     note_missing_ranks(numbers)
     warn_shared_ranks(

@@ -202,6 +202,34 @@ def test_files_of_one_rank_with_other_steps_are_one_run(
         _ingest(trace_format, *paths, _copy(paths[2], "again_rank0"))
 
 
+@pytest.mark.parametrize(
+    ("trace_format", "write", "table"),
+    [
+        ("kineto", lambda d: kineto.write_trace(d / "t.json"), "kernels"),
+        ("nsys", lambda d: nsys.write_sqlite(d / "t.sqlite"), "kernels"),
+        ("chakra", lambda d: chakra.write_run(d)[0], "nodes"),
+        (
+            "chakra_host",
+            lambda d: chakra.write_host_trace(d / "t.json"),
+            "nodes",
+        ),
+    ],
+)
+def test_file_that_is_given_twice_is_read_with_a_warning(
+    tmp_path: pathlib.Path,
+    trace_format: str,
+    write: Callable[[pathlib.Path], pathlib.Path],
+    table: str,
+) -> None:
+    trace = write(tmp_path)
+    _ingest(trace_format, trace)
+    once = _table(trace, table).height
+    with pytest.warns(log.CtaWarning, match=r"1 rank\(s\) have more than one"):
+        notes = _ingest(trace_format, trace, trace)
+    assert _table(trace, table).height == 2 * once
+    assert len(notes["ranks.assigned"]["data"]["files"]) == 2
+
+
 def _copy(path: pathlib.Path, name: str) -> pathlib.Path:
     target = path.with_name(f"z_{name}{path.suffix}")
     shutil.copy(path, target)
@@ -238,6 +266,17 @@ def test_bundles_of_one_rank_with_different_tables_give_no_warning(
     same_table = _write_bundle(tmp_path / "c", "kernels", 0)
     with pytest.warns(log.CtaWarning, match=r"^a/cta_profile\.json: 1 rank"):
         _ingest("cta", first, other_table, same_table)
+
+
+def test_bundles_can_have_rows_without_a_rank(tmp_path: pathlib.Path) -> None:
+    bundles = [_write_bundle(tmp_path / n, "kernels", 0) for n in ("a", "b")]
+    for bundle in bundles:
+        pl.DataFrame({"rank": [None, 0, None]}).write_parquet(
+            bundle.parent / "kernels.parquet"
+        )
+    with pytest.warns(log.CtaWarning, match=r"1 rank\(s\) .* such as rank 0"):
+        _ingest("cta", *bundles)
+    assert _table(bundles[0], "kernels").height == 6
 
 
 def test_bundles_with_several_shared_tables_give_one_warning(

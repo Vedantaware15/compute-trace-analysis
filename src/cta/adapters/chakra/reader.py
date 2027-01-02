@@ -304,12 +304,12 @@ class ChakraAdapter:
         """
         paths = sorted(artifact.paths)
         positions = common.fallback_positions(paths)
-        placed = {
-            path: common.rank_and_source(path, positions[path])
+        placed = [
+            (path, *common.rank_and_source(path, positions[path]))
             for path in paths
-        }
+        ]
         common.note_ranks(placed)
-        ranks = [rank for rank, _ in placed.values()]
+        ranks = [rank for _, rank, _ in placed]
         columns = _parser.read_chakra([str(path) for path in paths], ranks)
         op_codes = columns["op_class"]
         n_nodes = len(op_codes)
@@ -652,11 +652,11 @@ class ChakraHostAdapter:
         e_kind: list[str] = []
 
         positions = common.fallback_positions(artifact.paths)
-        placed: dict[pathlib.Path, tuple[int, str]] = {}
+        placed: list[tuple[pathlib.Path, int, str]] = []
         assumed = twins = sizes_from_tensors = 0
         for path in sorted(artifact.paths):
-            placed[path] = common.rank_and_source(path, positions[path])
-            rank, _ = placed[path]
+            rank, source = common.rank_and_source(path, positions[path])
+            placed.append((path, rank, source))
             payload = orjson.loads(path.read_bytes())
             first = len(n_id)
             observer = _observer_ops(payload)

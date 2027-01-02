@@ -864,21 +864,18 @@ class NsysAdapter:
         reports = [
             _ingest_report(_resolve_sqlite(path, out_dir)) for path in paths
         ]
-        places = {
-            path: common.rank_and_source(path, positions[path])
-            for path in paths
-        }
+        places = [
+            common.rank_and_source(path, positions[path]) for path in paths
+        ]
         sizes = [size for _, size, _ in reports]
-        first_ranks = _first_ranks(
-            [place for place, _ in places.values()], sizes
-        )
+        first_ranks = _first_ranks([place for place, _ in places], sizes)
         ranks = common.note_ranks(
-            {
-                path: (first_rank, source)
-                for first_rank, (path, (_, source)) in zip(
-                    first_ranks, places.items(), strict=True
+            [
+                (path, first_rank, source)
+                for path, first_rank, (_, source) in zip(
+                    paths, first_ranks, places, strict=True
                 )
-            },
+            ],
             sizes,
             [
                 set(frames["steps"]["step"].to_list())

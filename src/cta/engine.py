@@ -211,41 +211,6 @@ def _log_same_traces(
             )
 
 
-def _warn_about_ignored_warmup(
-    groups: Sequence[models.TrialGroup],
-    tables: dict[str, list[dict[str, pathlib.Path]]],
-    config: models.AnalysisConfig,
-) -> None:
-    """Warns about each step table that is too short for the warm-up.
-
-    Aspects and plots slice the same table many times, so they don't warn.
-    """
-    if config.warmup_steps <= 0:
-        return
-    for group in groups:
-        for index, table_paths in enumerate(tables[group.group_id]):
-            for trace_format in step_slicing.TIMELINE_FORMATS:
-                path = table_paths.get(f"{trace_format}.steps")
-                if path is None:
-                    continue
-                longest = step_slicing.steps_on_longest_rank(
-                    cache.read_table(path), config
-                )
-                if 0 < longest <= config.warmup_steps:
-                    log.warn(
-                        "slice.warmup_ignored",
-                        "--warmup-steps=%d but a rank has at most %d step(s) "
-                        "(no NVTX step markers?); nothing was skipped.",
-                        config.warmup_steps,
-                        longest,
-                        group=group.label,
-                        trial=index,
-                        format=trace_format,
-                        warmup_steps=config.warmup_steps,
-                        steps_on_longest_rank=longest,
-                    )
-
-
 def _log_formats(
     groups: Sequence[models.TrialGroup],
     tables: dict[str, list[dict[str, pathlib.Path]]],
@@ -606,7 +571,7 @@ def run_comparison(
         _log_formats(group_tuple, tables, needed)
         step_slicing.log_limits(group_tuple, tables, config, needed)
         step_slicing.warn_about_missing(group_tuple, tables, config, needed)
-        _warn_about_ignored_warmup(group_tuple, tables, config)
+        step_slicing.warn_about_ignored_warmup(group_tuple, tables, config)
         results = _run_aspects(aspect_names, group_tuple, tables, config)
 
     mode: Literal["single", "pair", "multi"]
