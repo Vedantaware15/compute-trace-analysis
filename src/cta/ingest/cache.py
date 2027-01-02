@@ -289,11 +289,20 @@ def notes_of(adapter: plugins.TraceAdapter) -> Iterator[list[dict[str, Any]]]:
 def _repeat_notes(
     adapter: plugins.TraceAdapter, notes: list[dict[str, Any]]
 ) -> None:
-    """Logs saved notes again, never above INFO: anyone can write a cache."""
+    """Logs saved notes again.
+
+    Anyone can write a cache, so a note is never logged above INFO and can't
+    replace the fields that say which trace it is about.
+    """
     logger = log.get_logger(str(type(adapter).__module__))
+    context = log.current_fields()
     for saved in notes:
         emit = logger.debug if saved["detail"] else logger.info
-        fields = {**saved["data"], "from_cache": True}
+        fields = {
+            name: value
+            for name, value in saved["data"].items()
+            if name not in context
+        } | {"from_cache": True}
         emit(saved["event"], "%s", saved["msg"], **fields)
 
 
@@ -540,7 +549,7 @@ class CacheStore:
             "cache.clear",
             "cleared the cache",
             entries=entry_count,
-            folder=self.root.absolute(),
+            folder=str(self.root.absolute()),
         )
         return entry_count
 

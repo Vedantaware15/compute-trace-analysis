@@ -151,7 +151,7 @@ def warn_about_unknown_options(
             "%s has no option %s, so it is ignored (%s)",
             getattr(profiler, "name", type(profiler).__name__),
             " or ".join(f"'{name}'" for name in unknown),
-            f"its options are {', '.join(known)}" if known else "it has none",
+            f"its options: {', '.join(known)}" if known else "it has none",
             stacklevel=4,
         )
 

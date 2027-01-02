@@ -70,7 +70,7 @@ def _infer_world_size(trace_format: str, paths: list[pathlib.Path]) -> int:
     if len(ranks) < len(paths) and trace_format != "cta":
         _log.info(
             "discover.world_size_guessed",
-            "counting each file as a rank, as the names don't tell the ranks",
+            "counting each file as a rank, as not every name has its own",
             format=trace_format,
             files=len(paths),
             ranks_in_names=len(ranks),

@@ -15,6 +15,17 @@ cache_app = typer.Typer(
 )
 
 
+@cache_app.callback()
+def _group(
+    ctx: typer.Context,
+    verbose: options.Verbose = 0,
+    log_level: options.LogLevel = None,
+    log_file: options.LogFile = None,
+) -> None:
+    """Declares the options that ``cta cache`` takes before a command."""
+    options.collect(ctx, verbose, log_level, log_file)
+
+
 # The two commands below have no docstring on purpose: Typer would show it as
 # their --help text, which is currently empty.
 

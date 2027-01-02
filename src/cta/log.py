@@ -52,7 +52,7 @@ _MAX_TEXT: Final = 2_000
 _MAX_TRACEBACK: Final = 20_000
 _MAX_ITEMS: Final = 100
 _MAX_DEPTH: Final = 4
-_LOG_FILE_START: Final = b'{"v":'
+_LOG_FILE_START: Final = re.compile(rb'\{"v":\d+,"ts":')
 # Control characters, line separators and text direction overrides.
 _UNSAFE_RE: Final = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
@@ -409,6 +409,11 @@ def get_logger(name: str) -> EventLogger:
     if name != _ROOT and not name.startswith(f"{_ROOT}."):
         name = f"{_EXTENSIONS}.{name}"
     return EventLogger(logging.getLogger(name))
+
+
+def current_fields() -> Mapping[str, object]:
+    """Returns the fields that :func:`fields` adds at this point."""
+    return _fields.get()
 
 
 @contextlib.contextmanager
@@ -792,7 +797,7 @@ class _TextFormatter(logging.Formatter):
         ]
         for name, value in getattr(record, "cta_fields", {}).items():
             if value is not None:
-                parts.append(f"{name}={_field_text(value)}")
+                parts.append(f"{_field_text(name)}={_field_text(value)}")
         if record.exc_info and record.exc_info[1] is not None:
             exc = record.exc_info[1]
             parts.append(f"({type(exc).__name__}: {_clean(exc)})")
@@ -823,7 +828,11 @@ class _JsonFormatter(logging.Formatter):
         if record.exc_info and record.exc_info[1] is not None:
             text = _shorten_home(self.formatException(record.exc_info))
             document["exc"] = _encodable(text[-_MAX_TRACEBACK:])
-        return orjson.dumps(document).decode()
+        # Some readers also end a line at the characters that JSON allows.
+        return _UNSAFE_RE.sub(
+            lambda match: f"\\u{ord(match[0]):04x}",
+            orjson.dumps(document).decode(),
+        )
 
 
 def _file_id(fd: int) -> tuple[int, int] | None:
@@ -868,8 +877,8 @@ def _open_log_file(path: pathlib.Path) -> int:
     if path.exists() and not path.is_file():
         raise ValueError(f"The log file '{path}' is not a regular file.")
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
-    start = os.pread(fd, len(_LOG_FILE_START), 0)
-    if start and start != _LOG_FILE_START:
+    start = os.pread(fd, 64, 0)
+    if start and not _LOG_FILE_START.match(start):
         os.close(fd)
         raise ValueError(f"'{path}' exists and is not a CTA log file.")
     size = os.fstat(fd).st_size
@@ -917,7 +926,7 @@ def _raw_message(record: logging.LogRecord) -> str:
 
 def _field_text(value: object) -> str:
     cleaned = _clean(value)
-    if isinstance(cleaned, str) and re.fullmatch(r"[^\s\"]+", cleaned):
+    if isinstance(cleaned, str) and re.fullmatch(r"[^\s\"=]+", cleaned):
         return cleaned
     return orjson.dumps(cleaned).decode()
 

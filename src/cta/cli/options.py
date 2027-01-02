@@ -72,6 +72,33 @@ class LogOptions:
         return ",".join(parts) if parts else None
 
 
+def collect(
+    ctx: typer.Context,
+    verbose: Verbose = 0,
+    log_level: LogLevel = None,
+    log_file: LogFile = None,
+) -> LogOptions:
+    """Adds the options after one command name to those given before it.
+
+    Args:
+        ctx: The context of the command or group that takes the options.
+        verbose: How often ``-v`` was given; counts add up.
+        log_level: Replaces a level given earlier.
+        log_file: Replaces a file given earlier.
+
+    Returns:
+        All logging options so far.
+    """
+    root = ctx.find_root()
+    before = root.obj if isinstance(root.obj, LogOptions) else LogOptions()
+    root.obj = LogOptions(
+        verbose=before.verbose + verbose,
+        level=before.level if log_level is None else log_level,
+        file=log_file or before.file,
+    )
+    return root.obj
+
+
 def logged(
     command: Callable[..., None], *, runs_program: bool = False
 ) -> Callable[..., None]:
@@ -100,14 +127,7 @@ def logged(
         log_file: pathlib.Path | None,
         **arguments: Any,
     ) -> None:
-        before = ctx.find_root().obj
-        if not isinstance(before, LogOptions):
-            before = LogOptions()
-        options = LogOptions(
-            verbose=before.verbose + verbose,
-            level=before.level if log_level is None else log_level,
-            file=log_file or before.file,
-        )
+        options = collect(ctx, verbose, log_level, log_file)
         out_dir = arguments["out_dir"] if runs_program else None
         session = _open_session(options, out_dir)
         with output.warnings_as_lines(log_text=not runs_program):

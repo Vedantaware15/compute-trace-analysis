@@ -87,8 +87,8 @@ def _unwrapped(text: str) -> str:
 
 
 def _commands(command: Any, name: str = "cta") -> Iterator[tuple[str, Any]]:
+    yield name, command
     if not hasattr(command, "commands"):
-        yield name, command
         return
     for child_name, child in command.commands.items():
         yield from _commands(child, f"{name} {child_name}")
@@ -96,7 +96,9 @@ def _commands(command: Any, name: str = "cta") -> Iterator[tuple[str, Any]]:
 
 def test_every_command_has_the_logging_options() -> None:
     commands = dict(_commands(typer.main.get_command(cli_app.app)))
-    assert {"cta compare", "cta cache clear", "cta list"} <= set(commands)
+    assert {"cta", "cta compare", "cta cache", "cta cache clear"} <= set(
+        commands
+    )
     for name, command in commands.items():
         flags = {flag for param in command.params for flag in param.opts}
         assert {"-v", "--log-level", "--log-file"} <= flags, name
@@ -108,6 +110,9 @@ def test_every_command_has_the_logging_options() -> None:
         (["cache", "status", "-v"], "INFO"),
         (["-v", "cache", "status"], "INFO"),
         (["-v", "cache", "status", "-v"], "DEBUG"),
+        (["cache", "-v", "status"], "INFO"),
+        (["-v", "cache", "-v", "status"], "DEBUG"),
+        (["--log-level", "off", "cache", "--log-level=info", "status"], "INFO"),
         (["cache", "status", "-vv"], "DEBUG"),
         (["cache", "status", "--log-level", "debug"], "DEBUG"),
         (["--log-level", "debug", "cache", "status"], "DEBUG"),
@@ -251,10 +256,17 @@ def test_log_file_works_before_and_after_the_command(
     path = tmp_path / "run.jsonl"
     command = ["cache", "status", "--cache-dir", str(tmp_path)]
     option = ["--log-file", str(path)]
-    for args in ([*option, *command], [*command, *option]):
+    other = ["--log-file", str(tmp_path / "other.jsonl")]
+    for args in (
+        [*option, *command],
+        ["cache", *option, *command[1:]],
+        [*command, *option],
+        [*other, *command, *option],
+    ):
         result = _runner.invoke(cli_app.app, args)
         assert (result.exit_code, result.stderr) == (0, "")
-    assert _events(path) == ["run.start", "run.end"] * 2
+    assert _events(path) == ["run.start", "run.end"] * 4
+    assert not (tmp_path / "other.jsonl").exists()
 
 
 def test_help_and_version_create_no_log_file(tmp_path: pathlib.Path) -> None:

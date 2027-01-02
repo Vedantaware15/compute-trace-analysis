@@ -126,7 +126,11 @@ def test_log_says_why_an_aspect_does_not_run(run: dict[str, Any]) -> None:
     reasons = records.data("aspects.skipped")["reasons"]
     assert reasons["os_runtime"] == "needs one of the format(s) nsys, cta"
     assert reasons["cpu"] == "needs the format(s) cta"
-    selected = records.data("aspects.selected")["selected"]
+    (record,) = records.of("aspects.selected")
+    selected = record["data"]["selected"]
+    assert record["msg"] == (
+        f"running {len(selected)} of {len(plugins.ASPECTS)} aspect(s)"
+    )
     assert sorted([*selected, *reasons]) == sorted(plugins.ASPECTS)
     with logs.recorded() as records:
         cta.compare(**run, aspects=["latency"])
@@ -177,7 +181,10 @@ def test_log_says_what_became_of_the_gates(run: dict[str, Any]) -> None:
     assert [v.metric for v in report.violations] == ["mean_step_ms"]
     (done,) = records.of("gates.done")
     assert done["msg"] == "1 of 2 gate(s) failed"
-    assert done["data"] == {"failed": ["mean_step_ms"]}
+    assert done["data"] == {
+        "failed": ["mean_step_ms"],
+        "not_checked": ["typo_ms"],
+    }
     assert records.data("gates.missing") == {"metrics": ["typo_ms"]}
 
 

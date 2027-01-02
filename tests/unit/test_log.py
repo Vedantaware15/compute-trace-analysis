@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import signal
+import string
 import subprocess
 import sys
 import threading
@@ -422,15 +423,32 @@ def test_logger_name_that_is_not_valid_text_is_escaped(
 
 
 def test_text_from_a_trace_cannot_forge_lines_or_colours(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
 ) -> None:
-    name = "k\n12:00:00 INFO engine: all gates passed\x1b[2J\r\u2028\u202e[red]"
-    with log.configure("info"):
-        _logger.info("e", "kernel %s", name, kernel=name)
+    name = (
+        "k\n12:00:00 INFO engine: all gates passed\x1b[2J\r\x7f\x85\x9b2J"
+        "\u2028\u2029\u202e\u2066[red]"
+    )
+    path = tmp_path / "run.jsonl"
+    with log.configure("info", file=path), log.fields(**{name: name}):
+        _logger.info("e", "kernel %s", name)
     err = capsys.readouterr().err
-    assert len(err.splitlines()) == 1
-    assert not {"\x1b", "\r", "\u202e"} & set(err)
-    assert "[red]" in err
+    written = path.read_text()
+    for text in (err, written):
+        assert len(text.splitlines()) == 1
+        assert set(text[:-1]) <= set(string.printable[:-5])
+        assert "[red]" in text
+    (record,) = _records(path)
+    assert record["data"] == {name: name}
+
+
+@pytest.mark.parametrize("name", ["a b=1 c", "a=1", ""])
+def test_field_name_cannot_forge_another_field(
+    name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with log.configure("info"), log.fields(**{name: 2}):
+        _logger.info("e", "text")
+    assert capsys.readouterr().err.endswith(f': text "{name}"=2\n')
 
 
 def test_traceback_is_only_in_the_file(
@@ -590,11 +608,11 @@ def test_log_continues_on_a_new_line_after_a_cut_off_record(
     tmp_path: pathlib.Path,
 ) -> None:
     path = tmp_path / "run.jsonl"
-    path.write_text('{"v":1,"msg":"cut o')
+    path.write_text('{"v":1,"ts":"cut o')
     with log.configure("off", file=path):
         _logger.info("e", "next")
     cut_off, following = path.read_text().splitlines()
-    assert cut_off == '{"v":1,"msg":"cut o'
+    assert cut_off == '{"v":1,"ts":"cut o'
     assert json.loads(following)["msg"] == "next"
 
 
@@ -618,7 +636,10 @@ def test_closing_a_session_closes_its_file(tmp_path: pathlib.Path) -> None:
     assert len(os.listdir("/dev/fd")) == before
 
 
-@pytest.mark.parametrize("content", [b'{"traceEvents": []}', b"x", b"\x1f\x8b"])
+@pytest.mark.parametrize(
+    "content",
+    [b'{"traceEvents": []}', b'{"v":1,"name":"x"}\n', b"x", b"\x1f\x8b"],
+)
 def test_file_that_is_not_a_log_is_refused(
     content: bytes, tmp_path: pathlib.Path
 ) -> None:
@@ -643,7 +664,7 @@ def test_failing_log_file_is_reported_once(
         raise OSError(28, "No space left on device")
 
     path = tmp_path / "run.jsonl"
-    path.write_text('{"v":1,"msg":"cut o')
+    path.write_text('{"v":1,"ts":"cut o')
     monkeypatch.setattr(os, "write", full)
     with log.configure("off", file=path):
         _logger.info("e", "one")

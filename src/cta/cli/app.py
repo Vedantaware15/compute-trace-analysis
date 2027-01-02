@@ -65,7 +65,7 @@ def _root(
     log_file: options.LogFile = None,
 ) -> None:
     """Declares the options that ``cta`` takes before a command."""
-    ctx.obj = options.LogOptions(verbose, log_level, log_file)
+    options.collect(ctx, verbose, log_level, log_file)
 
 
 for command in COMMANDS:

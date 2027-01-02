@@ -47,7 +47,9 @@ def _log_run(
                 "select all",
                 option=name,
             )
-    _log.debug("cache.root", "cache folder", folder=config.cache_dir.absolute())
+    _log.debug(
+        "cache.root", "cache folder", folder=str(config.cache_dir.absolute())
+    )
     _log.info(
         "run.groups",
         "comparing %s" if len(groups) > 1 else "analysing %s",
@@ -360,9 +362,9 @@ def select_aspects(
             reasons[name] = _need("table", req_tables, any_tables)
     _log.info(
         "aspects.selected",
-        "%d aspect(s) to run, %d not",
+        "running %d of %d aspect(s)",
         len(selected),
-        len(reasons),
+        len(selected) + len(reasons),
         selected=selected,
     )
     _log.debug("aspects.skipped", "why aspects don't run", reasons=reasons)
@@ -480,6 +482,7 @@ def _log_gates(
     config: models.AnalysisConfig,
     missing: Sequence[str],
     unchecked: Sequence[str],
+    unchecked_metrics: Sequence[str],
     violations: Sequence[models.GateViolation],
 ) -> None:
     """Logs what became of the gates, above all those not checked."""
@@ -503,6 +506,7 @@ def _log_gates(
             len(failed),
             len(config.gates),
             failed=failed,
+            not_checked=[*missing, *unchecked_metrics],
         )
 
 
@@ -604,7 +608,13 @@ def run_comparison(
                 "to ignore."
             )
         violations = gating.evaluate_gates(results, config.gates, labels)
-        _log_gates(config, missing, unchecked, violations)
+        _log_gates(
+            config,
+            missing,
+            unchecked,
+            gating.unevaluated_gate_metrics(results, config.gates, labels),
+            violations,
+        )
     elif config.gates:
         _log.warning(
             "gates.not_evaluated",

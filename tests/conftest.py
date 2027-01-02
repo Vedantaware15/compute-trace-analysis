@@ -6,8 +6,9 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _no_log_level_from_the_environment(
+def _no_log_settings_from_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keeps a developer's ``CTA_LOG`` from adding lines to stderr."""
-    monkeypatch.delenv("CTA_LOG", raising=False)
+    """Keeps a developer's settings from changing what the tests print."""
+    for name in ("CTA_LOG", "PYTHONWARNINGS"):
+        monkeypatch.delenv(name, raising=False)

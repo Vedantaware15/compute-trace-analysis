@@ -371,8 +371,8 @@ def test_unknown_options_give_one_warning_each(
             cta.profile_command("cprofile", _PASS, **options)
     assert sorted(str(w.message) for w in caught) == [
         "cprofile has no option 'bultins' or 'set', so it is ignored (its "
-        "options are builtins)",
-        "jtop has no option 'intervall', so it is ignored (its options are "
+        "options: builtins)",
+        "jtop has no option 'intervall', so it is ignored (its options: "
         "interval_s, sampler)",
     ]
     assert {w.filename for w in caught} == {__file__}
