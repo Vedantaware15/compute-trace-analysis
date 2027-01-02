@@ -472,6 +472,74 @@ def test_only_a_profiling_run_hides_the_text_of_warnings(
     ]
 
 
+@pytest.mark.parametrize("before", [[], ["--arg", "-v"], ["-v"]])
+@pytest.mark.parametrize(
+    ("after", "flag"),
+    [
+        (["-v"], "-v"),
+        (["-vv"], "-v"),
+        (["--verbose"], "--verbose"),
+        (["--log-level", "info"], "--log-level"),
+        (["--log-level=info"], "--log-level"),
+        (["--log-file", "run.jsonl"], "--log-file"),
+        (["--label", "x", "-v"], "-v"),
+        (["-v", "--", "x"], "-v"),
+    ],
+)
+def test_logging_option_after_the_program_needs_two_dashes(
+    before: list[str],
+    after: list[str],
+    flag: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    script = tmp_path / "train.py"
+    script.write_text("open('ran', 'w')")
+    command = ["profile", "cprofile", *before, "-o", "out"]
+    result = _runner.invoke(
+        cli_app.app, [*command, sys.executable, "train.py", *after]
+    )
+    assert result.exit_code == 2
+    message = _unwrapped(result.stderr)
+    assert flag in message
+    assert "put '--' before the program" in message
+    assert list(tmp_path.iterdir()) == [script]
+
+
+@pytest.mark.parametrize(
+    ("args", "program"),
+    [
+        (["-v", "profile", "cprofile", "python", "x.py"], ["python", "x.py"]),
+        (["profile", "-v", "cprofile", "python", "x.py"], ["python", "x.py"]),
+        (["profile", "cprofile", "-v", "python", "x.py"], ["python", "x.py"]),
+        (["profile", "cprofile", "--", "x.py", "-v"], ["x.py", "-v"]),
+        (["profile", "--", "cprofile", "x.py", "-v"], ["x.py", "-v"]),
+        (["profile", "cprofile", "x.py", "--", "-v"], ["x.py", "-v"]),
+        (["profile", "cprofile", "--arg", "-v", "x.py"], ["x.py"]),
+        (["profile", "cprofile", "x.py", "--arg", "-v"], ["x.py"]),
+        (["profile", "cprofile", "x.py", "--label", "-v"], ["x.py"]),
+        (["profile", "cprofile", "-v", "--", "x.py", "-v"], ["x.py", "-v"]),
+    ],
+)
+def test_other_places_of_a_logging_option_are_allowed(
+    args: list[str], program: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cta.profiling import runner
+
+    commands = []
+
+    def profile_command(
+        profiler: str, command: list[str], **options: Any
+    ) -> None:
+        commands.append((profiler, list(command)))
+        raise SystemExit(0)
+
+    monkeypatch.setattr(runner, "profile_command", profile_command)
+    result = _runner.invoke(cli_app.app, args)
+    assert (result.exit_code, commands) == (0, [("cprofile", program)])
+
+
 def test_profiled_program_keeps_its_own_flags(tmp_path: pathlib.Path) -> None:
     script = tmp_path / "train.py"
     script.write_text("import sys; print(sys.argv[1:], file=sys.stderr)")

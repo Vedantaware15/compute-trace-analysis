@@ -15,6 +15,7 @@ import time
 from typing import Annotated, Any
 
 import typer
+from typer import core
 
 import cta
 from cta import log
@@ -23,6 +24,7 @@ from cta.cli import output
 _log = log.get_logger(__name__)
 _ENV_VAR = "CTA_LOG"
 _PANEL = "Logging"
+_NAMES = ("verbose", "log_level", "log_file")
 
 Verbose = Annotated[
     int,
@@ -70,6 +72,50 @@ class LogOptions:
         if self.verbose:
             parts.insert(0, "info" if self.verbose == 1 else "debug")
         return ",".join(parts) if parts else None
+
+
+class ProgramCommand(core.TyperCommand):
+    """A command whose first argument is followed by a program to run.
+
+    Without ``--`` before the program, Typer gives CTA every option it knows,
+    wherever it stands. The program would run without its own ``-v`` and
+    nothing would say so.
+    """
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        """Refuses a logging option after the program without ``--``."""
+        program = self._after_options(ctx, self._after_options(ctx, args)[1:])
+        given = self.make_parser(ctx).parse_args(program)[0]
+        misplaced = [
+            "/".join(param.opts)
+            for param in self.params
+            if param.name in _NAMES and param.name in given
+        ]
+        if misplaced and not ctx.resilient_parsing:
+            ctx.fail(
+                f"{' and '.join(misplaced)} after the program: put '--' "
+                "before the program if the program should get it, or move it "
+                "before the program if cta should."
+            )
+        return super().parse_args(ctx, args)
+
+    def _after_options(self, ctx: Any, args: list[str]) -> list[str]:
+        """Returns what follows the leading options; nothing after ``--``."""
+        parser = self.make_parser(ctx)
+        parser.allow_interspersed_args = False
+        values = parser.parse_args(list(args))[0]
+        found = [
+            values.get(param.name)
+            for param in self.params
+            if param.param_type_name == "argument"
+        ]
+        count = sum(
+            len(value) if isinstance(value, (list, tuple)) else 1
+            for value in found
+            if isinstance(value, (list, tuple, str))
+        )
+        start = len(args) - count
+        return [] if "--" in args[max(start - 1, 0) : start] else args[start:]
 
 
 def collect(

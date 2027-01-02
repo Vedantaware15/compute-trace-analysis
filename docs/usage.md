@@ -163,7 +163,7 @@ cta profile kineto --log-file run.jsonl -o runs/v1 -- python train.py
 jq -c 'select(.event == "kineto.activities" or .event == "inproc.end") | [.pid, .msg, .data]' run.jsonl
 ```
 
-With `cta profile`, put `--` before your program. Otherwise CTA takes a `-v`, `--log-level` or `--log-file` that was meant for the program, without an error:
+With `cta profile`, put `--` before your program. Without it, a `-v`, `--log-level` or `--log-file` after the program is an error, because CTA can't tell whom it is for:
 
 ```bash
 cta profile cprofile -v -- python -m pytest -v    # the second -v is for pytest

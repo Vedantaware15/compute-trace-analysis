@@ -201,4 +201,6 @@ def profile_command(
 
 def register(app: typer.Typer) -> None:
     """Adds ``cta profile`` to the application."""
-    app.command("profile")(options.logged(profile_command, runs_program=True))
+    app.command("profile", cls=options.ProgramCommand)(
+        options.logged(profile_command, runs_program=True)
+    )
